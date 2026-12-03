@@ -25,8 +25,7 @@
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;height:100dvh;overflow:hidden}
 body{
-  background:var(--bg);
-  color:var(--text);
+  background:var(--bg);color:var(--text);
   font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
   -webkit-font-smoothing:antialiased;
 }
@@ -36,7 +35,7 @@ button{cursor:pointer}
 [hidden]{display:none!important}
 svg.ico{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-/* ---------- INSTANT HOVER TOOLTIPS ---------- */
+/* ---------- HOVER TOOLTIPS ---------- */
 [data-tip]{position:relative}
 @media (hover:hover){
   [data-tip]::after{
@@ -44,8 +43,7 @@ svg.ico{width:17px;height:17px;flex:none;stroke:currentColor;fill:none;stroke-wi
     position:absolute;left:50%;bottom:calc(100% + 7px);transform:translateX(-50%);
     background:#1f232d;color:var(--text);border:1px solid var(--line-hi);
     padding:3px 8px;border-radius:5px;font-size:11.5px;font-weight:500;
-    white-space:nowrap;pointer-events:none;opacity:0;z-index:40;
-    transition:opacity .12s;
+    white-space:nowrap;pointer-events:none;opacity:0;z-index:40;transition:opacity .12s;
   }
   [data-tip][data-tip-pos="bottom"]::after{bottom:auto;top:calc(100% + 7px)}
   [data-tip]:hover::after{opacity:1}
@@ -92,7 +90,6 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 
 /* ---------- APP SHELL ---------- */
 #app{height:100%;display:grid;grid-template-columns:62px 236px 1fr;grid-template-rows:1fr}
-
 #serverRail{
   background:var(--rail);border-right:1px solid var(--line);
   padding:10px 8px;display:flex;flex-direction:column;align-items:center;gap:8px;overflow-y:auto;
@@ -133,7 +130,11 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
   font-size:12px;display:flex;align-items:center;justify-content:space-between;gap:6px;
 }
 #meStrip{padding:8px 10px;border-top:1px solid var(--line);background:var(--rail);display:flex;align-items:center;gap:8px}
-.av-sm{width:28px;height:28px;border-radius:50%;background:var(--surface-2);border:1px solid var(--line);display:grid;place-items:center;font-size:12px;font-weight:600;flex:none}
+.av-sm{
+  width:28px;height:28px;border-radius:50%;background:var(--surface-2);border:1px solid var(--line);
+  display:grid;place-items:center;font-size:12px;font-weight:600;flex:none;overflow:hidden;
+}
+.av-sm img{width:100%;height:100%;object-fit:cover}
 .me-info{min-width:0;flex:1}
 .me-info strong{display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .me-info span{display:block;font-size:11px;color:var(--muted);text-transform:capitalize}
@@ -155,14 +156,21 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 #callSection.mini-bar{flex:none;border-bottom:1px solid var(--line);background:var(--surface-2)}
 #callSection.mini-bar #stageWrap,
 #callSection.mini-bar #participantsRow,
-#callSection.mini-bar #callControls{display:none}
+#callSection.mini-bar #callControls,
+#callSection.mini-bar #audioUnlockBar{display:none}
 
 #miniCallBar{display:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px}
 #callSection.mini-bar #miniCallBar{display:flex}
 .mini-status{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600}
 .mini-status .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
 
+#audioUnlockBar{
+  background:#231b09;border-bottom:1px solid #594312;padding:6px 12px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;
+}
+
 #stageWrap{flex:1;min-height:0;position:relative;display:flex;flex-direction:column;padding:8px;background:#000}
+#callSection.layout-theater #stageWrap{padding:0}
 #stageWrap:fullscreen, #stageWrap:-webkit-full-screen{padding:0;background:#000;width:100%;height:100%}
 #tabs{display:flex;gap:6px;padding-bottom:6px;flex-wrap:wrap}
 #tabs:empty{display:none}
@@ -170,6 +178,7 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 #tabs button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
 
 #stage{flex:1;min-height:0;position:relative;background:#000;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+#callSection.layout-theater #stage,
 #stageWrap:fullscreen #stage,
 #stageWrap:-webkit-full-screen #stage{border:0;border-radius:0}
 #stage video, #watchVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
@@ -182,6 +191,37 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 }
 #stats:empty{display:none}
 #fsBtn{position:absolute;right:8px;top:8px;z-index:5;width:32px;height:32px;padding:0;background:rgba(11,12,15,.85)}
+
+/* ---------- DISCORD-LIKE YOUTUBE ACTIVITY PANEL ---------- */
+#ytPanel{
+  position:absolute;inset:0;z-index:4;background:#0b0c10;
+  display:flex;flex-direction:column;min-height:0;
+}
+.yt-topbar{
+  display:flex;align-items:center;gap:8px;padding:8px 10px;
+  background:var(--surface);border-bottom:1px solid var(--line);flex-wrap:wrap;
+}
+.yt-brand{font-weight:700;font-size:13px;color:#ff4444;letter-spacing:-.01em;margin-right:2px}
+.yt-search-wrap{flex:1;min-width:180px;display:flex;gap:6px}
+.yt-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.yt-player-wrap{
+  height:54%;min-height:190px;background:#000;border-bottom:1px solid var(--line);position:relative;flex:none;
+}
+.yt-player-wrap iframe{width:100%;height:100%;border:0}
+.yt-grid-wrap{flex:1;overflow-y:auto;padding:10px}
+.yt-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px}
+.yt-card{
+  background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;
+  text-align:left;padding:0;display:flex;flex-direction:column;
+}
+.yt-card:hover{border-color:var(--line-hi)}
+.yt-card img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
+.yt-card-info{padding:7px 8px}
+.yt-card-title{
+  font-size:12.5px;font-weight:600;line-height:1.3;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.yt-card-ch{font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 #watchBar{
   position:absolute;left:8px;right:8px;bottom:54px;z-index:5;
@@ -202,14 +242,32 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 #stageWrap:-webkit-full-screen:hover #fsControls,
 #stageWrap:-webkit-full-screen.fs-show #fsControls{opacity:1}
 
-#participantsRow{display:flex;gap:8px;padding:6px 8px;overflow-x:auto;border-top:1px solid var(--line);background:var(--surface);flex:none}
-.tile{position:relative;width:132px;height:74px;flex:none;background:var(--bg);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+/* ---------- PARTICIPANT TILES & SPEAKING GLOW ---------- */
+#participantsRow{
+  display:flex;justify-content:center;gap:8px;padding:6px 10px;overflow-x:auto;
+  border-top:1px solid var(--line);background:var(--surface);flex:none;
+}
+#callSection.layout-grid #participantsRow{flex-wrap:wrap;max-height:220px;overflow-y:auto}
+.tile{
+  position:relative;width:132px;height:74px;flex:none;
+  background:var(--bg);border:2px solid var(--line);border-radius:8px;overflow:hidden;
+  transition:border-color .12s, box-shadow .12s;
+}
+#callSection.tiles-sm .tile{width:104px;height:58px}
+#callSection.tiles-lg .tile{width:172px;height:96px}
+.tile.speaking{border-color:var(--ok);box-shadow:0 0 0 2px rgba(34,197,94,.38)}
 .tile video{width:100%;height:100%;object-fit:cover}
-.tile .av{position:absolute;inset:0;display:none;place-items:center;background:var(--surface-2);font-weight:600;color:var(--muted)}
+.tile .av{position:absolute;inset:0;display:none;place-items:center;background:var(--surface-2)}
+.tile .av-circle{
+  width:38px;height:38px;border-radius:50%;background:var(--bg);border:1px solid var(--line);
+  display:grid;place-items:center;font-weight:600;color:var(--muted);overflow:hidden;
+}
+.tile .av-circle img{width:100%;height:100%;object-fit:cover}
 .tile.novid .av{display:grid}.tile.novid video{visibility:hidden}
 .tile .nm{
   position:absolute;left:4px;bottom:4px;max-width:calc(100% - 8px);
-  font-size:11px;background:rgba(11,12,15,.82);padding:1px 6px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  font-size:11px;font-weight:600;background:rgba(11,12,15,.85);padding:1px 6px;border-radius:4px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .tile.muted .nm::after{content:" · Muted";color:var(--danger)}
 .tile.bot{border-color:rgba(234,179,8,.45)}
@@ -261,7 +319,6 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 .item-row a{color:var(--accent);text-decoration:none;word-break:break-all;font-size:13px}
 .item-row a:hover{text-decoration:underline}
 
-/* Clean Music Player */
 .music-bar{
   display:flex;align-items:center;gap:8px;padding:8px 10px;
   border:1px solid var(--line);border-radius:var(--r);background:var(--bg);margin-top:8px;
@@ -271,11 +328,18 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 #botEmbedFrame{width:100%;height:152px;border:0;display:block}
 #botQueueList:empty{display:none}
 
+/* Avatar & Color Swatches in Settings */
+.av-preview{width:46px;height:46px;border-radius:50%;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;font-weight:700;overflow:hidden;flex:none}
+.av-preview img{width:100%;height:100%;object-fit:cover}
+.swatches{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.swatch{width:22px;height:22px;border-radius:50%;border:2px solid transparent;padding:0}
+.swatch.active{border-color:#fff}
+
 /* ---------- MODALS & TOAST ---------- */
 dialog{
   margin:auto;background:var(--surface);color:var(--text);
   border:1px solid var(--line-hi);border-radius:12px;padding:20px;
-  width:min(480px,94vw);max-height:88dvh;overflow-y:auto;
+  width:min(490px,94vw);max-height:88dvh;overflow-y:auto;
 }
 dialog::backdrop{background:rgba(0,0,0,.68)}
 dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
@@ -317,7 +381,7 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
   body[data-mob="call"] #callSection{flex:1!important}
   body[data-mob="call"] #callSection #stageWrap{display:flex;padding:4px}
   body[data-mob="call"] #callSection #miniCallBar{display:none}
-  body[data-mob="call"] #callSection #participantsRow{display:flex;padding:4px 6px}
+  body[data-mob="call"] #callSection #participantsRow{display:flex;justify-content:flex-start;padding:4px 6px}
   body[data-mob="call"] #callSection #callControls{display:flex;padding:6px;gap:6px}
   body[data-mob="call"] .tile{width:92px;height:52px}
   body[data-mob="call"] .view-pane{display:none!important}
@@ -405,7 +469,7 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
         <strong id="meName">User</strong>
         <span id="meStatus">online</span>
       </div>
-      <button id="openUserSettingsBtn" class="btn sm ico-only" data-tip="User &amp; Stream Settings" aria-label="Settings">
+      <button id="openUserSettingsBtn" class="btn sm ico-only" data-tip="Settings" aria-label="Settings">
         <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
@@ -425,6 +489,11 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
     <div id="workspaceBody">
       <div id="mainColumn">
         <section id="callSection" class="full-stage" hidden>
+          <div id="audioUnlockBar" hidden>
+            <span>Call audio was paused by browser autoplay rules.</span>
+            <button id="unlockAudioBtn" class="btn sm accent">Tap to hear call</button>
+          </div>
+
           <div id="miniCallBar">
             <div class="mini-status"><span class="dot"></span><span id="miniCallName">Connected</span></div>
             <div class="row">
@@ -447,6 +516,33 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
               <video id="stageVideo" autoplay playsinline hidden></video>
               <video id="watchVideo" controls playsinline hidden></video>
               <iframe id="watchFrame" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen hidden></iframe>
+
+              <!-- DISCORD-LIKE YOUTUBE ACTIVITY -->
+              <div id="ytPanel" hidden>
+                <div class="yt-topbar">
+                  <span class="yt-brand">YouTube</span>
+                  <div class="yt-search-wrap">
+                    <input id="ytSearchIn" class="inp" placeholder="Search YouTube or paste video link…">
+                    <button id="ytSearchBtn" class="btn sm main ico-only" data-tip="Search" data-tip-pos="bottom" aria-label="Search">
+                      <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                    </button>
+                  </div>
+                  <button id="ytHomeBtn" class="btn sm" data-tip="Trending / Home" data-tip-pos="bottom">Home</button>
+                  <button id="ytSyncModeBtn" class="btn sm accent" data-tip="Toggle Watch Together vs Solo" data-tip-pos="bottom">Watch Together</button>
+                  <button id="ytCloseBtn" class="btn sm danger ico-only" data-tip="Close YouTube" data-tip-pos="bottom" aria-label="Close YouTube">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                  </button>
+                </div>
+                <div class="yt-body">
+                  <div id="ytPlayerWrap" class="yt-player-wrap" hidden>
+                    <iframe id="ytPlayerFrame" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+                  </div>
+                  <div class="yt-grid-wrap">
+                    <p id="ytHint" class="note" style="margin-bottom:8px"></p>
+                    <div id="ytResultsGrid" class="yt-grid"></div>
+                  </div>
+                </div>
+              </div>
 
               <div id="emptyStage">
                 <div>Share your screen, open YouTube, or start Watch Together below.</div>
@@ -513,13 +609,13 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
             <button id="ytOpenBtn" class="ctl" data-tip="YouTube" aria-label="YouTube">
               <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><polygon points="10 9 16 12 10 15 10 9"/></svg>
             </button>
-            <button id="watchOpenBtn" class="ctl" data-tip="Watch Together" aria-label="Watch Together">
+            <button id="watchOpenBtn" class="ctl" data-tip="Watch Together (Links / Movies)" aria-label="Watch Together">
               <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 12h20"/></svg>
             </button>
             <button id="musicBtn" class="ctl" data-tip="Music" aria-label="Music">
               <svg class="ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
             </button>
-            <button id="callSetBtn" class="ctl" data-tip="Stream settings" aria-label="Stream settings">
+            <button id="callSetBtn" class="ctl" data-tip="Layout &amp; Stream Settings" aria-label="Settings">
               <svg class="ico" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
             </button>
             <button id="leaveCallBtn" class="ctl danger" data-tip="Disconnect" aria-label="Disconnect">
@@ -534,27 +630,13 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
             <form id="noteForm" class="card">
               <h4>Send Important Note</h4>
               <div class="grid-2" style="margin-bottom:8px">
-                <div>
-                  <label class="f" for="noteTarget">Recipient</label>
-                  <select id="noteTarget"><option value="all">Everyone in server</option></select>
-                </div>
-                <div>
-                  <label class="f" for="notePriority">Priority</label>
-                  <select id="notePriority">
-                    <option value="important">Important</option>
-                    <option value="urgent">Urgent (alert sound)</option>
-                    <option value="info">Info</option>
-                  </select>
+                <div><label class="f" for="noteTarget">Recipient</label><select id="noteTarget"><option value="all">Everyone in server</option></select></div>
+                <div><label class="f" for="notePriority">Priority</label>
+                  <select id="notePriority"><option value="important">Important</option><option value="urgent">Urgent (alert sound)</option><option value="info">Info</option></select>
                 </div>
               </div>
-              <div style="margin-bottom:8px">
-                <label class="f" for="noteTitle">Title</label>
-                <input id="noteTitle" class="inp" maxlength="80" required placeholder="Short headline">
-              </div>
-              <div style="margin-bottom:10px">
-                <label class="f" for="noteBody">Message</label>
-                <textarea id="noteBody" rows="3" maxlength="2000" required placeholder="Write an important note…"></textarea>
-              </div>
+              <div style="margin-bottom:8px"><label class="f" for="noteTitle">Title</label><input id="noteTitle" class="inp" maxlength="80" required placeholder="Short headline"></div>
+              <div style="margin-bottom:10px"><label class="f" for="noteBody">Message</label><textarea id="noteBody" rows="3" maxlength="2000" required placeholder="Write an important note…"></textarea></div>
               <button class="btn main" type="submit">Send Note</button>
             </form>
             <div id="notesList" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -567,31 +649,18 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
             <form id="linkForm" class="card">
               <h4>Save a Link</h4>
               <div class="grid-2" style="margin-bottom:8px">
-                <div>
-                  <label class="f" for="linkTitle">Title</label>
-                  <input id="linkTitle" class="inp" maxlength="80" required placeholder="e.g. Chainsaw Man Ch. 180">
-                </div>
-                <div>
-                  <label class="f" for="linkCat">Category</label>
+                <div><label class="f" for="linkTitle">Title</label><input id="linkTitle" class="inp" maxlength="80" required placeholder="e.g. Chainsaw Man Ch. 180"></div>
+                <div><label class="f" for="linkCat">Category</label>
                   <select id="linkCat">
-                    <option value="Manga / Anime">Manga / Anime</option>
-                    <option value="Video Creation">Video Creation</option>
-                    <option value="Movies / Shows">Movies / Shows</option>
-                    <option value="Music">Music</option>
-                    <option value="Tools">Tools</option>
-                    <option value="Other">Other</option>
+                    <option value="Manga / Anime">Manga / Anime</option><option value="Video Creation">Video Creation</option>
+                    <option value="Movies / Shows">Movies / Shows</option><option value="Music">Music</option>
+                    <option value="Tools">Tools</option><option value="Other">Other</option>
                   </select>
                 </div>
               </div>
               <div class="grid-2" style="margin-bottom:10px">
-                <div>
-                  <label class="f" for="linkUrl">URL</label>
-                  <input id="linkUrl" class="inp" type="url" required placeholder="https://...">
-                </div>
-                <div>
-                  <label class="f" for="linkNote">Note (optional)</label>
-                  <input id="linkNote" class="inp" maxlength="120" placeholder="Episode / timestamp / tag">
-                </div>
+                <div><label class="f" for="linkUrl">URL</label><input id="linkUrl" class="inp" type="url" required placeholder="https://..."></div>
+                <div><label class="f" for="linkNote">Note (optional)</label><input id="linkNote" class="inp" maxlength="120" placeholder="Episode / timestamp / tag"></div>
               </div>
               <button class="btn main" type="submit">Save Link</button>
             </form>
@@ -600,18 +669,12 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
               <div class="row" style="flex-wrap:wrap;margin-bottom:10px">
                 <input id="linkSearch" class="inp" style="flex:1;min-width:160px" placeholder="Search links…">
                 <select id="linkFilterCat" style="width:auto">
-                  <option value="ALL">All categories</option>
-                  <option value="Manga / Anime">Manga / Anime</option>
-                  <option value="Video Creation">Video Creation</option>
-                  <option value="Movies / Shows">Movies / Shows</option>
-                  <option value="Music">Music</option>
-                  <option value="Tools">Tools</option>
-                  <option value="Other">Other</option>
+                  <option value="ALL">All categories</option><option value="Manga / Anime">Manga / Anime</option>
+                  <option value="Video Creation">Video Creation</option><option value="Movies / Shows">Movies / Shows</option>
+                  <option value="Music">Music</option><option value="Tools">Tools</option><option value="Other">Other</option>
                 </select>
                 <select id="linkSort" style="width:auto">
-                  <option value="newest">Newest first</option>
-                  <option value="alpha">A – Z</option>
-                  <option value="category">By category</option>
+                  <option value="newest">Newest first</option><option value="alpha">A – Z</option><option value="category">By category</option>
                 </select>
               </div>
               <div id="linksList" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -640,7 +703,7 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
               </div>
 
               <div class="row">
-                <input id="botUrlInput" class="inp" placeholder="Search Spotify song, or paste Spotify / YouTube / MP3 URL">
+                <input id="botUrlInput" class="inp" placeholder="Search song (YouTube/Spotify), or paste URL">
                 <button id="botAddUrlBtn" class="btn main ico-only" data-tip="Queue / Play" aria-label="Queue">
                   <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
                 </button>
@@ -693,21 +756,7 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
   </nav>
 </div>
 
-<!-- YOUTUBE WINDOW MODAL -->
-<dialog id="ytModal">
-  <h3>YouTube Together</h3>
-  <p class="note" style="margin:-6px 0 12px">Load any YouTube video or playlist directly into the main call stage.</p>
-  <div class="field">
-    <label class="f" for="ytUrlIn">YouTube URL</label>
-    <input id="ytUrlIn" class="inp" type="url" placeholder="https://www.youtube.com/watch?v=...">
-  </div>
-  <div class="row" style="justify-content:flex-end;margin-top:14px">
-    <button id="closeYtModal" class="btn">Cancel</button>
-    <button id="startYtBtn" class="btn main">Open in Stage</button>
-  </div>
-</dialog>
-
-<!-- WATCH TOGETHER MODAL -->
+<!-- WATCH TOGETHER MODAL (EXTERNAL MOVIES / MP4) -->
 <dialog id="watchModal">
   <h3>Watch Together</h3>
   <p class="note" style="margin:-6px 0 12px">Paste a movie page (e.g. <code>https://shuttletv.pk/watch/1726</code>) or direct <code>.mp4</code> link.</p>
@@ -726,17 +775,43 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
   <h3>Settings</h3>
   <div class="tabs-nav">
     <button class="active" data-set-tab="profilePane">Profile &amp; Audio</button>
-    <button data-set-tab="streamPane">Stream Quality</button>
+    <button data-set-tab="streamPane">Stage &amp; API</button>
     <button id="adminTabBtn" data-set-tab="adminPane" hidden>Admin</button>
   </div>
 
   <div id="profilePane">
+    <div class="row" style="margin-bottom:12px">
+      <div class="av-preview" id="setAvatarPreview">?</div>
+      <div class="row" style="flex-wrap:wrap">
+        <button id="setAvatarBtn" class="btn sm">Upload avatar</button>
+        <button id="removeAvatarBtn" class="btn sm danger">Remove</button>
+        <input id="setAvatarFile" type="file" accept="image/*" hidden>
+      </div>
+    </div>
+
     <div class="grid-2" style="margin-bottom:10px">
       <div><label class="f" for="setName">Display name</label><input id="setName" class="inp" maxlength="32"></div>
       <div><label class="f" for="setStatus">Status</label>
         <select id="setStatus"><option value="online">Online</option><option value="away">Away</option><option value="busy">Do Not Disturb</option></select>
       </div>
     </div>
+
+    <div class="field">
+      <label class="f" for="setNameColor">Name color</label>
+      <div class="row">
+        <input id="setNameColor" type="color" value="#f3f4f6" style="width:42px;height:32px;border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:2px">
+        <div class="swatches" id="colorSwatches">
+          <button type="button" class="swatch" data-color="#f3f4f6" style="background:#f3f4f6"></button>
+          <button type="button" class="swatch" data-color="#eab308" style="background:#eab308"></button>
+          <button type="button" class="swatch" data-color="#38bdf8" style="background:#38bdf8"></button>
+          <button type="button" class="swatch" data-color="#34d399" style="background:#34d399"></button>
+          <button type="button" class="swatch" data-color="#f472b6" style="background:#f472b6"></button>
+          <button type="button" class="swatch" data-color="#a78bfa" style="background:#a78bfa"></button>
+          <button type="button" class="swatch" data-color="#fb923c" style="background:#fb923c"></button>
+        </div>
+      </div>
+    </div>
+
     <div class="field"><label class="f" for="micSelect">Microphone</label><select id="micSelect"></select></div>
     <div class="grid-2" style="margin-bottom:10px">
       <label class="chk"><input id="notifEnabled" type="checkbox" checked> Notification sounds</label>
@@ -744,14 +819,34 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
     </div>
     <div class="row" style="justify-content:space-between;margin-top:14px">
       <button id="signOutBtn" class="btn danger">Sign out</button>
-      <button id="saveProfileBtn" class="btn main">Save</button>
+      <button id="saveProfileBtn" class="btn main">Save Profile</button>
     </div>
   </div>
 
   <div id="streamPane" hidden>
     <div class="grid-2" style="margin-bottom:10px">
+      <div>
+        <label class="f" for="layoutMode">Screen layout</label>
+        <select id="layoutMode">
+          <option value="stage" selected>Standard stage</option>
+          <option value="theater">Wide theater (edge-to-edge)</option>
+          <option value="grid">Large participant grid</option>
+        </select>
+      </div>
+      <div>
+        <label class="f" for="tileSize">Participant tile size</label>
+        <select id="tileSize">
+          <option value="sm">Small</option>
+          <option value="md" selected>Medium</option>
+          <option value="lg">Large</option>
+        </select>
+      </div>
       <div style="grid-column:1/-1">
-        <label class="f" for="qualityPreset">Mode</label>
+        <label class="f" for="ytApiKeyIn">YouTube Data API v3 Key (for YouTube Home &amp; Search)</label>
+        <input id="ytApiKeyIn" class="inp" type="password" placeholder="AIzaSy...">
+      </div>
+      <div style="grid-column:1/-1">
+        <label class="f" for="qualityPreset">Stream quality mode</label>
         <select id="qualityPreset">
           <option value="auto" selected>Auto (smoothness &amp; battery)</option>
           <option value="custom">Custom</option>
