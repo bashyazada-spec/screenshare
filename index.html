@@ -165,16 +165,18 @@ input[type=range]{accent-color:var(--lamp)}
     <div><label class="f" for="res">Resolution</label>
       <select id="res" class="inp"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="0">Your screen's size</option></select></div>
     <div><label class="f" for="bitrate">Max bitrate (Mbps per viewer)</label>
-      <select id="bitrate" class="inp"><option value="4">4</option><option value="8">8</option><option value="12" selected>12</option><option value="20">20</option><option value="30">30</option></select></div>
+      <select id="bitrate" class="inp"><option value="4">4</option><option value="8">8</option><option value="15" selected>15</option><option value="25">25</option><option value="35">35</option></select></div>
     <div><label class="f" for="codec">Video codec</label>
-      <select id="codec" class="inp"><option value="auto" selected>Automatic</option><option value="H264">H.264 (hardware, fast)</option><option value="VP8">VP8</option><option value="VP9">VP9</option><option value="AV1">AV1</option></select></div>
+      <select id="codec" class="inp"><option value="H264" selected>H.264 (hardware, sharp)</option><option value="VP9">VP9</option><option value="VP8">VP8</option><option value="AV1">AV1</option><option value="auto">Automatic</option></select></div>
+    <div class="full"><label class="f" for="degrade">Quality priority</label>
+      <select id="degrade" class="inp"><option value="maintain-resolution" selected>Sharp picture (keep full resolution)</option><option value="balanced">Balanced (resolution + fps)</option><option value="maintain-framerate">Smooth FPS (may blur resolution)</option></select></div>
     <div class="full"><label class="f" for="hint">Optimise for</label>
-      <select id="hint" class="inp"><option value="motion" selected>Smooth motion (games, video)</option><option value="detail">Sharp text (code, documents)</option></select></div>
+      <select id="hint" class="inp"><option value="motion" selected>Smooth motion (games, movies)</option><option value="detail">Sharp text (code, documents)</option></select></div>
     <div class="full"><label class="f" for="surface">Share picker starts on</label>
       <select id="surface" class="inp"><option value="">Let me choose</option><option value="monitor">Entire screen</option><option value="window">A single window</option><option value="browser">A browser tab</option></select></div>
     <label class="chk full"><input type="checkbox" id="sysaudio" checked> Include tab or system audio (tick "Share audio" in the browser's picker)</label>
   </div>
-  <p class="note">You always pick the exact screen, window or tab in your browser's picker. Use Change source while sharing to switch without stopping. Frame rate and codec apply the next time you start sharing; bitrate updates live.</p>
+  <p class="note">Use <strong>Sharp picture</strong> to prevent blur. If streaming to several viewers at 100 fps is heavy for your CPU, lower frame rate to 60 fps or raise bitrate.</p>
   <div class="row"><button class="btn main" id="closeSet" style="margin-left:auto">Done</button></div>
 </dialog>
 
@@ -591,7 +593,9 @@ function addScreenToPeer(p) {
 }
 
 async function applyScreenParams() {
-  const br = +$('#bitrate').value * 1e6, fps = +$('#fps').value;
+  const br = +$('#bitrate').value * 1e6;
+  const fps = +$('#fps').value;
+  const degrade = $('#degrade').value;
   for (const p of peers.values()) for (const s of p.screenSenders) {
     if (!s.track || s.track.kind !== 'video') continue;
     try {
@@ -599,9 +603,10 @@ async function applyScreenParams() {
       if (!prm.encodings || !prm.encodings.length) prm.encodings = [{}];
       prm.encodings[0].maxBitrate = br;
       prm.encodings[0].maxFramerate = fps;
+      prm.encodings[0].scaleResolutionDownBy = 1.0;
       prm.encodings[0].priority = 'high';
       prm.encodings[0].networkPriority = 'high';
-      prm.degradationPreference = 'maintain-framerate';
+      prm.degradationPreference = degrade;
       await s.setParameters(prm);
     } catch (e) { console.warn('setParameters', e); }
   }
@@ -618,7 +623,6 @@ async function startScreen() {
   } catch (e) { screenStream = null; if (e.name !== 'NotAllowedError') toast('Could not start screen share'); return; }
   const vt = screenStream.getVideoTracks()[0];
   vt.contentHint = $('#hint').value;
-  try { await vt.applyConstraints({ frameRate: { ideal: fps, max: fps } }); } catch {}
   vt.onended = stopScreen;
   const st = vt.getSettings();
   toast(`Capturing ${st.width}×${st.height} at ${Math.round(st.frameRate || 0)} fps`);
@@ -745,7 +749,8 @@ setInterval(async () => {
       const rep = [...(await sender.getStats()).values()].find((r) => r.type === 'outbound-rtp' && r.kind === 'video');
       if (!rep) return;
       const mbps = first.prevBytes ? ((rep.bytesSent - first.prevBytes) * 8) / 1e6 : 0; first.prevBytes = rep.bytesSent;
-      out.textContent = `Sending ${Math.round(rep.framesPerSecond || 0)} fps · ${rep.frameWidth || st.width}×${rep.frameHeight || st.height} · ${mbps.toFixed(1)} Mbps each · ${peers.size} viewer${peers.size === 1 ? '' : 's'}`;
+      const lim = rep.qualityLimitationReason && rep.qualityLimitationReason !== 'none' ? ` · limited: ${rep.qualityLimitationReason}` : '';
+      out.textContent = `Sending ${Math.round(rep.framesPerSecond || 0)} fps · ${rep.frameWidth || st.width}×${rep.frameHeight || st.height} · ${mbps.toFixed(1)} Mbps each · ${peers.size} viewer${peers.size === 1 ? '' : 's'}${lim}`;
     } else {
       const vt = cur.stream.getVideoTracks()[0]; if (!vt) return;
       const rcv = cur.peer.pc.getReceivers().find((r) => r.track === vt); if (!rcv) return;
@@ -773,14 +778,31 @@ function initAudio(micMedia) {
   micStream.addTrack(micTrack);
 }
 
-// Ask Opus for stereo, higher-bitrate audio so music sounds good.
+// Tune Opus stereo + tell Chrome to start video at high bitrate (instead of 300 kbps).
 function tuneSdp(sdp) {
-  const pts = [...sdp.matchAll(/a=rtpmap:(\d+) opus\/48000\/2/g)].map((m) => m[1]);
-  pts.forEach((pt) => {
-    sdp = sdp.replace(new RegExp('(a=fmtp:' + pt + ' )([^\\r\\n]*)'), (m, a, b) =>
-      a + b.replace(/;?(stereo|sprop-stereo|maxaveragebitrate)=\d+/g, '') + ';stereo=1;sprop-stereo=1;maxaveragebitrate=128000');
-  });
-  return sdp;
+  const kbps = (+$('#bitrate').value || 15) * 1000;
+  const startKbps = Math.min(kbps, 6000);
+  const minKbps = Math.min(kbps, 1500);
+  return sdp.split(/(?=^m=)/m).map((sec) => {
+    if (sec.startsWith('m=audio')) {
+      const pts = [...sec.matchAll(/a=rtpmap:(\d+) opus\/48000\/2/g)].map((m) => m[1]);
+      pts.forEach((pt) => {
+        sec = sec.replace(new RegExp('(a=fmtp:' + pt + ' )([^\\r\\n]*)'), (m, a, b) =>
+          a + b.replace(/;?(stereo|sprop-stereo|maxaveragebitrate)=\d+/g, '') + ';stereo=1;sprop-stereo=1;maxaveragebitrate=128000');
+      });
+    } else if (sec.startsWith('m=video')) {
+      sec = sec.replace(/^b=AS:\d+\r?\n/gm, '');
+      sec = sec.replace(/^(c=IN .*\r?\n)/m, `$1b=AS:${kbps}\r\n`);
+      const vpts = [...sec.matchAll(/a=rtpmap:(\d+) (?:VP8|VP9|H264|AV1)\/90000/gi)].map((m) => m[1]);
+      vpts.forEach((pt) => {
+        sec = sec.replace(new RegExp('(a=fmtp:' + pt + ' )([^\\r\\n]*)'), (m, a, b) => {
+          const clean = b.replace(/;?x-google-(?:min|start|max)-bitrate=\d+/g, '');
+          return `${a}${clean};x-google-min-bitrate=${minKbps};x-google-start-bitrate=${startKbps};x-google-max-bitrate=${kbps}`;
+        });
+      });
+    }
+    return sec;
+  }).join('');
 }
 
 async function setLocal(p) {
@@ -928,12 +950,8 @@ $('#shareBtn').onclick = () => (screenStream ? stopScreen() : startScreen());
 $('#setBtn').onclick = () => $('#settings').showModal();
 $('#closeSet').onclick = () => $('#settings').close();
 $('#bitrate').onchange = applyScreenParams;
-$('#fps').onchange = async () => {
-  if (!screenStream) return;
-  const fps = +$('#fps').value;
-  try { await screenStream.getVideoTracks()[0].applyConstraints({ frameRate: { ideal: fps, max: fps } }); } catch {}
-  applyScreenParams();
-};
+$('#degrade').onchange = applyScreenParams;
+$('#fps').onchange = applyScreenParams;
 $('#hint').onchange = () => { if (screenStream) screenStream.getVideoTracks()[0].contentHint = $('#hint').value; };
 $('#copyCode').onclick = () => navigator.clipboard.writeText(roomCode).then(() => toast('Room code copied'));
 $('#copyLink').onclick = () => navigator.clipboard.writeText(`${location.origin}/?r=${roomCode}`).then(() => toast('Invite link copied'));
