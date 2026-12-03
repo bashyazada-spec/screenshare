@@ -71,6 +71,12 @@ function toast(msg) {
   toast._h = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
+function setTip(el, text) {
+  if (!el) return;
+  el.dataset.tip = text;
+  el.setAttribute('aria-label', text);
+}
+
 function makeCode(len = 6) {
   return Array.from(crypto.getRandomValues(new Uint8Array(len)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
 }
@@ -200,13 +206,11 @@ async function initSpotifySDK() {
   const boot = () => {
     if (!window.Spotify || spPlayer) return;
     spPlayer = new window.Spotify.Player({
-      name: 'FrameRoom JockieBot',
+      name: 'FrameRoom Music',
       getOAuthToken: (cb) => getSpotifyToken().then((t) => cb(t || '')),
       volume: +$('#botVol').value
     });
-    spPlayer.addListener('ready', ({ device_id }) => {
-      spDeviceId = device_id; spPremium = true; updateSpotifyUI();
-    });
+    spPlayer.addListener('ready', ({ device_id }) => { spDeviceId = device_id; spPremium = true; updateSpotifyUI(); });
     spPlayer.addListener('not_ready', () => { spDeviceId = null; updateSpotifyUI(); });
     spPlayer.addListener('account_error', () => { spPremium = false; spDeviceId = null; updateSpotifyUI(); });
     spPlayer.addListener('player_state_changed', (st) => {
@@ -304,11 +308,9 @@ $('#adminCreateUserForm').onsubmit = async (e) => {
 
 function watchAdminUsers() {
   onValue(ref(db, 'users'), (snap) => {
-    const list = $('#adminUsersList');
-    list.innerHTML = '';
+    const list = $('#adminUsersList'); list.innerHTML = '';
     Object.entries(snap.val() || {}).forEach(([uid, u]) => {
-      const row = document.createElement('div');
-      row.className = 'item-row';
+      const row = document.createElement('div'); row.className = 'item-row';
       row.innerHTML = '<div><strong></strong><div class="note"></div></div>';
       row.querySelector('strong').textContent = `${u.name} (${u.role})`;
       row.querySelector('.note').textContent = `${u.email || uid}${u.disabled ? ' · DISABLED' : ''}`;
@@ -502,7 +504,7 @@ function renderServerRail() {
   servers.forEach((srv, id) => {
     const b = document.createElement('button');
     b.className = 'srv-btn' + (id === currentServerId ? ' active' : '');
-    b.title = srv.meta.name;
+    setTip(b, srv.meta.name);
     b.textContent = (srv.meta.name || 'S').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
     b.onclick = () => selectServer(id);
     el.append(b);
@@ -568,7 +570,8 @@ function applyWorkspaceLayout() {
     body.style.flexDirection = 'row'; mainCol.style.flex = '1';
     ['notesView', 'linksView', 'botsView'].forEach((id) => ($(`#${id}`).hidden = true));
     $('#toggleSideChatBtn').hidden = false;
-    $('#toggleSideChatBtn').textContent = sideChatOpen ? 'Hide chat' : 'Show chat';
+    $('#toggleSideChatBtn').classList.toggle('on', sideChatOpen);
+    setTip($('#toggleSideChatBtn'), sideChatOpen ? 'Hide chat' : 'Show chat');
     chatView.hidden = !sideChatOpen;
     chatView.classList.toggle('side-drawer', sideChatOpen);
     $('#viewTitle').textContent = `🔊 ${servers.get(activeCall.serverId)?.channels?.[activeCall.channelId]?.name || 'Voice Stage'}`;
@@ -646,7 +649,7 @@ $('#chatForm').onsubmit = async (e) => {
   if (text.startsWith('!')) handleBotCommand(text, currentView.channelId);
 };
 
-/* ---------- SERVER BOTS (MODBOT + JOCKIEBOT WITH SPOTIFY) ---------- */
+/* ---------- SERVER BOTS ---------- */
 async function postBotMessage(channelId, botName, text, embed = '') {
   await push(ref(db, `servers/${currentServerId}/messages/${channelId}`), {
     uid: me.uid, name: botName, isBot: true, text, embed: embed || null, ts: Date.now()
@@ -659,7 +662,7 @@ async function handleBotCommand(raw, channelId) {
 
   if (c === 'help') {
     await postBotMessage(channelId, 'ModBot', 'Commands:',
-      '!ping · !poll Question | Opt A | Opt B · !clear\nJockieBot: !play <song name or Spotify/YouTube/MP3 URL> · !pause · !skip · !queue · !stop');
+      '!ping · !poll Question | Opt A | Opt B · !clear\nJockieBot: !play <song or Spotify/YouTube/MP3 URL> · !pause · !skip · !queue · !stop');
   } else if (c === 'ping') {
     await postBotMessage(channelId, 'ModBot', 'Pong!');
   } else if (c === 'poll') {
@@ -846,7 +849,7 @@ $('#linkForm').onsubmit = async (e) => {
 $('#navBotsBtn').onclick = () => {
   clearViewListeners();
   currentView = { type: 'bots', channelId: null };
-  showMainPane('botsView', 'Server Bots');
+  showMainPane('botsView', 'Music & Bots');
   setMobileTab('main');
 };
 
@@ -1307,13 +1310,26 @@ function renderCallUI() {
 function updateCallButtons() {
   const muted = !hasMic || !micOn;
   ['#micBtn', '#miniMuteBtn', '#fsMuteBtn'].forEach((id) => {
-    $(id).textContent = muted ? 'Unmute' : 'Mute'; $(id).classList.toggle('off', muted);
+    const el = $(id);
+    el.classList.toggle('off', muted);
+    setTip(el, muted ? 'Unmute' : 'Mute');
   });
-  $('#camBtn').textContent = camTrack ? 'Camera off' : 'Camera'; $('#camBtn').classList.toggle('on', !!camTrack);
-  $('#fsCamBtn').textContent = camTrack ? 'Cam off' : 'Camera'; $('#fsCamBtn').classList.toggle('on', !!camTrack);
-  $('#shareBtn').textContent = screenStream ? 'Stop sharing' : 'Share screen'; $('#shareBtn').classList.toggle('on', !!screenStream);
-  $('#fsShareBtn').textContent = screenStream ? 'Stop share' : 'Share'; $('#fsShareBtn').classList.toggle('on', !!screenStream);
+
+  ['#camBtn', '#fsCamBtn'].forEach((id) => {
+    const el = $(id);
+    el.classList.toggle('on', !!camTrack);
+    setTip(el, camTrack ? 'Camera off' : 'Camera');
+  });
+
+  ['#shareBtn', '#fsShareBtn'].forEach((id) => {
+    const el = $(id);
+    el.classList.toggle('on', !!screenStream);
+    setTip(el, screenStream ? 'Stop sharing' : 'Share screen');
+  });
+
   $('#switchBtn').hidden = !screenStream;
+  $('#ytOpenBtn').classList.toggle('on', watchState?.mode === 'youtube');
+  $('#watchOpenBtn').classList.toggle('on', !!(watchState && watchState.mode !== 'youtube'));
   $('#musicBtn').classList.toggle('on', jockie.active);
 }
 
@@ -1329,7 +1345,10 @@ async function toggleFullscreen() {
     }
   } catch {}
 }
-const onFsChange = () => { $('#fsBtn').textContent = (document.fullscreenElement || document.webkitFullscreenElement) ? 'Exit fullscreen' : 'Fullscreen'; };
+const onFsChange = () => {
+  const inFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  setTip($('#fsBtn'), inFs ? 'Exit fullscreen' : 'Fullscreen');
+};
 document.addEventListener('fullscreenchange', onFsChange);
 document.addEventListener('webkitfullscreenchange', onFsChange);
 $('#fsBtn').onclick = toggleFullscreen; $('#fsExitBtn').onclick = toggleFullscreen;
@@ -1376,35 +1395,43 @@ function startStatsLoop() {
   }, 1500);
 }
 
-/* ---------- WATCH TOGETHER ---------- */
+/* ---------- WATCH TOGETHER & YOUTUBE WINDOW ---------- */
 function parseWatchUrl(rawUrl) {
   const u = rawUrl.trim();
-  const ytMatch = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{6,})/);
-  if (ytMatch) return { mode: 'youtube', embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}?enablejsapi=1&autoplay=1`, rawUrl: u };
+  const listMatch = u.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  const ytMatch = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|music\.youtube\.com\/watch\?v=)([A-Za-z0-9_-]{6,})/);
+  if (ytMatch || (u.includes('youtube.com/playlist') && listMatch)) {
+    const embedUrl = ytMatch
+      ? `https://www.youtube.com/embed/${ytMatch[1]}?enablejsapi=1&autoplay=1${listMatch ? `&list=${listMatch[1]}` : ''}`
+      : `https://www.youtube.com/embed/videoseries?enablejsapi=1&autoplay=1&list=${listMatch[1]}`;
+    return { mode: 'youtube', embedUrl, rawUrl: u };
+  }
   if (/\.(mp4|webm|ogg|m4v)(\?.*)?$/i.test(u)) return { mode: 'media', embedUrl: u, rawUrl: u };
   return { mode: 'embed', embedUrl: u, rawUrl: u };
 }
 
 async function loadWatchTogetherUrl(rawUrl) {
-  if (!activeCall) return toast('Join a voice call first to Watch Together');
+  if (!activeCall) return toast('Join a voice call first');
   const parsed = parseWatchUrl(rawUrl);
   await set(ref(db, `servers/${activeCall.serverId}/watch/${activeCall.channelId}`), {
     url: parsed.rawUrl, embedUrl: parsed.embedUrl, mode: parsed.mode,
     playing: true, time: 0, updatedAt: Date.now(), updatedBy: me.uid, updatedByName: me.name
   });
-  $('#watchModal').close(); setStageFocus(true); setMobileTab('call');
+  $('#watchModal').close(); $('#ytModal').close();
+  setStageFocus(true); setMobileTab('call');
 }
 
 function clearWatchLocal() {
   watchState = null; $('#watchVideo').pause(); $('#watchVideo').removeAttribute('src'); $('#watchVideo').hidden = true;
   $('#watchFrame').src = 'about:blank'; $('#watchFrame').hidden = true; $('#watchBar').hidden = true; $('#fsWatchPlayBtn').hidden = true;
+  updateCallButtons();
 }
 
 function applyRemoteWatchState(state) {
   if (!state || !state.url) { clearWatchLocal(); renderCallUI(); return; }
   const prevUrl = watchState?.url; watchState = state;
   $('#watchBar').hidden = false; $('#fsWatchPlayBtn').hidden = false;
-  $('#watchStatus').textContent = `${state.playing ? 'Playing' : 'Paused'} · set by ${state.updatedByName || 'Member'}`;
+  $('#watchStatus').textContent = `${state.playing ? 'Playing' : 'Paused'} · ${state.updatedByName || 'Member'}`;
   if (state.mode === 'media') {
     $('#watchFrame').hidden = true; const wv = $('#watchVideo'); wv.hidden = false;
     if (wv.src !== state.embedUrl) wv.src = state.embedUrl;
@@ -1419,6 +1446,7 @@ function applyRemoteWatchState(state) {
       wf.contentWindow.postMessage(JSON.stringify({ event: 'command', func: state.playing ? 'playVideo' : 'pauseVideo', args: [] }), '*');
     }
   }
+  updateCallButtons();
   renderCallUI();
 }
 
@@ -1430,6 +1458,14 @@ async function toggleWatchPlayPause() {
     updatedAt: Date.now(), updatedBy: me.uid, updatedByName: me.name
   });
 }
+
+$('#ytOpenBtn').onclick = () => { if (!activeCall) return toast('Join a voice channel first'); $('#ytModal').showModal(); };
+$('#closeYtModal').onclick = () => $('#ytModal').close();
+$('#startYtBtn').onclick = () => {
+  const u = $('#ytUrlIn').value.trim();
+  if (!/^https?:\/\//i.test(u)) return toast('Enter a valid YouTube URL');
+  loadWatchTogetherUrl(u);
+};
 
 $('#watchOpenBtn').onclick = () => { if (!activeCall) return toast('Join a voice channel first'); $('#watchModal').showModal(); };
 $('#closeWatchModal').onclick = () => $('#watchModal').close();
@@ -1676,7 +1712,7 @@ $('#botFilesInput').onchange = (e) => {
   [...e.target.files].forEach((f) => queueBotTrack({ kind: 'audio', title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f), embedUrl: '' }));
   e.target.value = '';
 };
-$('#botAddUrlBtn').onclick = async () => {
+async function submitBotSearchOrUrl() {
   const raw = $('#botUrlInput').value.trim();
   if (!raw) return;
   const tracks = await resolveBotTracks(raw);
@@ -1684,7 +1720,9 @@ $('#botAddUrlBtn').onclick = async () => {
   tracks.forEach(queueBotTrack);
   $('#botUrlInput').value = '';
   toast(tracks.length > 1 ? `Queued ${tracks.length} tracks` : `Queued: ${tracks[0].title}`);
-};
+}
+$('#botAddUrlBtn').onclick = submitBotSearchOrUrl;
+$('#botUrlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBotSearchOrUrl(); } });
 $('#botShareTabBtn').onclick = () => startScreen();
 $('#botPlayBtn').onclick = toggleBotPlay;
 $('#botSkipBtn').onclick = skipBotTrack;
