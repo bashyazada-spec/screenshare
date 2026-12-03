@@ -3,131 +3,424 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FrameRoom</title>
+<title>FrameRoom — 100fps Screen Share, Call &amp; Music</title>
 <style>
 :root{
-  --booth:#12142b; --stage:#07081a; --panel:#1b1e3d; --line:#2e3263;
-  --text:#eceef9; --dim:#9aa0cf; --lamp:#ffb42e; --lamp-ink:#2a1a00; --danger:#ff6b6b;
-  --r:10px;
+  --bg:#090b16;
+  --booth:#0e1122;
+  --stage:#050711;
+  --panel:#161a32;
+  --panel-2:#1d2240;
+  --line:rgba(255,255,255,.09);
+  --line-strong:rgba(255,255,255,.18);
+  --text:#f1f3fc;
+  --dim:#98a0c7;
+  --lamp:#ffb42e;
+  --lamp-2:#ff961c;
+  --lamp-ink:#241400;
+  --danger:#ff5d6c;
+  --ok:#36d399;
+  --r:12px;
 }
 *{box-sizing:border-box;margin:0}
 html,body{height:100%}
-body{background:var(--booth);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font:15px/1.45 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
 [hidden]{display:none!important}
+svg.ico{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
-/* lobby */
-#lobby{min-height:100%;display:grid;place-items:center;padding:24px}
-.lobby-card{width:min(460px,100%)}
-.mark{display:flex;align-items:center;gap:12px;margin-bottom:28px}
-.mark i{width:34px;height:34px;border-radius:8px;background:var(--lamp);display:grid;place-items:center}
-.mark i::after{content:"";width:14px;height:14px;border:3px solid var(--lamp-ink);border-radius:3px}
-.mark b{font-size:22px;letter-spacing:-.02em}
-h1{font:600 34px/1.1 Georgia,"Iowan Old Style",serif;letter-spacing:-.01em;margin-bottom:10px}
-.lede{color:var(--dim);margin-bottom:28px}
-label.f{display:block;color:var(--dim);font-size:13px;margin-bottom:6px}
-.inp{width:100%;background:var(--stage);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
-.inp:focus{border-color:var(--lamp);outline:none}
+/* ---------- LOBBY ---------- */
+#lobby{
+  min-height:100%;
+  display:grid;
+  place-items:center;
+  padding:28px 20px;
+  position:relative;
+  overflow:hidden;
+  background:
+    radial-gradient(800px 420px at 50% -10%, rgba(255,180,46,.14), transparent 70%),
+    radial-gradient(700px 480px at 85% 95%, rgba(92,107,255,.12), transparent 70%),
+    var(--bg);
+}
+.lobby-card{
+  width:min(480px,100%);
+  background:linear-gradient(180deg, rgba(25,29,56,.92), rgba(16,19,38,.96));
+  border:1px solid var(--line-strong);
+  border-radius:20px;
+  padding:32px 30px 26px;
+  box-shadow:0 28px 70px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
+  backdrop-filter:blur(12px);
+}
+.mark{display:flex;align-items:center;gap:11px}
+.mark i{
+  width:34px;height:34px;border-radius:10px;
+  background:linear-gradient(135deg, var(--lamp), var(--lamp-2));
+  display:grid;place-items:center;
+  box-shadow:0 4px 14px rgba(255,180,46,.28);
+}
+.mark i::after{content:"";width:14px;height:14px;border:2.5px solid var(--lamp-ink);border-radius:3px}
+.mark b{font-size:20px;letter-spacing:-.02em;font-weight:700}
+
+.lobby-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+.pill-badge{
+  font-size:11.5px;font-weight:600;color:var(--lamp);
+  background:rgba(255,180,46,.1);
+  border:1px solid rgba(255,180,46,.28);
+  padding:4px 10px;border-radius:999px;
+  letter-spacing:.02em;
+}
+h1{
+  font:700 32px/1.15 system-ui,-apple-system,"Segoe UI",sans-serif;
+  letter-spacing:-.03em;margin-bottom:10px;
+}
+.lede{color:var(--dim);font-size:14.5px;margin-bottom:24px}
+
+label.f{display:block;color:var(--dim);font-size:12.5px;font-weight:600;margin-bottom:6px;letter-spacing:.01em}
+.inp{
+  width:100%;background:rgba(5,7,17,.75);
+  border:1px solid var(--line-strong);
+  border-radius:var(--r);padding:12px 14px;
+  transition:border-color .15s, box-shadow .15s;
+}
+.inp:focus{border-color:var(--lamp);outline:none;box-shadow:0 0 0 3px rgba(255,180,46,.14)}
 .row{display:flex;gap:10px;margin-top:14px}
-.btn{border:1px solid var(--line);background:var(--panel);border-radius:var(--r);padding:12px 18px;font-weight:600}
-.btn:hover{border-color:var(--dim)}
-.btn:disabled{opacity:.55;cursor:not-allowed}
-.btn.main{background:var(--lamp);color:var(--lamp-ink);border-color:var(--lamp)}
-.btn.main:hover{filter:brightness(1.07)}
-.or{display:flex;align-items:center;gap:12px;color:var(--dim);margin:22px 0 4px;font-size:13px}
+
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  border:1px solid var(--line-strong);
+  background:var(--panel-2);
+  border-radius:var(--r);padding:12px 18px;
+  font-weight:600;font-size:14.5px;
+  transition:transform .12s, border-color .15s, background .15s, filter .15s;
+}
+.btn:hover:not(:disabled){border-color:rgba(255,255,255,.35);background:#252b4f;transform:translateY(-1px)}
+.btn:active:not(:disabled){transform:translateY(0)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.main{
+  background:linear-gradient(135deg, var(--lamp), var(--lamp-2));
+  color:var(--lamp-ink);border-color:transparent;
+  box-shadow:0 6px 20px rgba(255,180,46,.22);
+}
+.btn.main:hover:not(:disabled){background:linear-gradient(135deg, #ffc14d, #ffa32e);filter:brightness(1.03);border-color:transparent}
+
+.or{display:flex;align-items:center;gap:12px;color:var(--dim);margin:20px 0 6px;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
 .or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
-#codeIn{font:600 20px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.18em;text-transform:uppercase;text-align:center}
-#err{color:var(--danger);margin-top:14px;min-height:20px;font-size:14px}
-.fine{color:var(--dim);font-size:13px;margin-top:22px}
+#codeIn{
+  font:700 19px ui-monospace,Menlo,Consolas,monospace;
+  letter-spacing:.22em;text-transform:uppercase;text-align:center;
+}
+#err{color:var(--danger);margin-top:12px;min-height:20px;font-size:13.5px;font-weight:500}
 
-/* room */
-#room{height:100%;display:grid;grid-template-rows:auto 1fr auto;grid-template-columns:1fr 260px}
-header{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--line)}
-header .mark{margin:0}header .mark i{width:26px;height:26px}header .mark i::after{width:11px;height:11px;border-width:2.5px}
+.features{
+  display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
+  margin-top:18px;padding-top:18px;border-top:1px solid var(--line);
+}
+.feat{
+  background:rgba(255,255,255,.03);
+  border:1px solid var(--line);
+  border-radius:10px;padding:9px 8px;text-align:center;
+  font-size:12px;color:var(--dim);
+}
+.feat strong{display:block;color:var(--text);font-size:12.5px;margin-bottom:2px}
+.fine{color:var(--dim);font-size:12.5px;margin-top:14px;text-align:center}
+
+/* ---------- ROOM ---------- */
+#room{
+  height:100%;
+  display:grid;
+  grid-template-rows:auto 1fr auto;
+  grid-template-columns:1fr 276px;
+  background:var(--booth);
+}
+header{
+  grid-column:1/-1;
+  display:flex;align-items:center;gap:14px;
+  padding:10px 18px;
+  background:rgba(14,17,34,.9);
+  border-bottom:1px solid var(--line);
+  backdrop-filter:blur(8px);
+}
+header .mark i{width:28px;height:28px;border-radius:8px}
+header .mark i::after{width:11px;height:11px;border-width:2px}
 header .mark b{font-size:17px}
-.codechip{margin-left:auto;display:flex;align-items:center;gap:10px;background:var(--stage);border:1px solid var(--line);border-radius:var(--r);padding:4px 4px 4px 14px}
-.codechip code{font:600 18px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.2em;color:var(--lamp)}
-.codechip button{padding:6px 10px;font-size:13px}
-#stageWrap{position:relative;background:var(--stage);min-height:0;display:flex;flex-direction:column}
-#tabs{display:flex;gap:6px;padding:8px 10px 0}
-#tabs button{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:13px}
-#tabs button[aria-pressed=true]{background:var(--lamp);color:var(--lamp-ink);border-color:var(--lamp)}
-#stage{flex:1;min-height:0;position:relative}
-#stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
-#empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--dim);padding:24px}
-#empty h2{font:600 24px Georgia,serif;color:var(--text);margin-bottom:6px}
-#stats{position:absolute;left:12px;bottom:12px;background:rgba(7,8,26,.78);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font:13px ui-monospace,Menlo,Consolas,monospace;color:var(--lamp)}
-#stats:empty{display:none}
-#fsBtn{position:absolute;right:12px;bottom:12px;padding:5px 10px;font-size:13px;background:rgba(7,8,26,.78)}
-aside{border-left:1px solid var(--line);overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px}
-.tile{position:relative;aspect-ratio:16/10;background:var(--stage);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-.tile video{width:100%;height:100%;object-fit:cover}
-.tile .av{position:absolute;inset:0;display:none;place-items:center;font:600 40px Georgia,serif;color:var(--dim);background:var(--panel)}
-.tile.novid .av{display:grid}.tile.novid video{visibility:hidden}
-.tile .nm{position:absolute;left:8px;bottom:6px;font-size:12px;background:rgba(7,8,26,.7);padding:1px 8px;border-radius:6px}
-.tile.muted .nm::after{content:" (muted)";color:var(--danger)}
-footer{grid-column:1/-1;display:flex;justify-content:center;gap:10px;padding:12px;border-top:1px solid var(--line);flex-wrap:wrap}
-.ctl{display:flex;align-items:center;gap:8px;padding:10px 16px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-weight:600}
-.ctl:hover{border-color:var(--dim)}
-.ctl.on{background:var(--lamp);color:var(--lamp-ink);border-color:var(--lamp)}
-.ctl.off{color:var(--danger)}
-.ctl.leave{background:var(--danger);border-color:var(--danger);color:#2b0000}
+.live-pill{
+  display:inline-flex;align-items:center;gap:7px;
+  font-size:12px;font-weight:600;color:var(--dim);
+  background:rgba(255,255,255,.04);border:1px solid var(--line);
+  padding:4px 10px;border-radius:999px;
+}
+.live-pill .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
 
-dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:22px;width:min(440px,92vw)}
-dialog::backdrop{background:rgba(0,0,0,.55)}
-dialog h3{font:600 20px Georgia,serif;margin-bottom:14px}
+.codechip{
+  margin-left:auto;
+  display:flex;align-items:center;gap:8px;
+  background:var(--stage);border:1px solid var(--line-strong);
+  border-radius:11px;padding:4px 5px 4px 12px;
+}
+.codechip .lbl{font-size:11.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.codechip code{font:700 16px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.18em;color:var(--lamp)}
+.codechip button{padding:6px 11px;font-size:12.5px;border-radius:8px}
+
+/* stage */
+#stageWrap{
+  position:relative;
+  background:radial-gradient(circle at 50% 45%, #0d1128 0%, var(--stage) 75%);
+  min-height:0;display:flex;flex-direction:column;
+  padding:12px;
+}
+#tabs{display:flex;gap:6px;padding:0 0 10px}
+#tabs:empty{display:none}
+#tabs button{
+  background:var(--panel);border:1px solid var(--line-strong);
+  border-radius:999px;padding:5px 14px;font-size:13px;font-weight:600;
+  transition:all .15s;
+}
+#tabs button[aria-pressed=true]{background:var(--lamp);color:var(--lamp-ink);border-color:var(--lamp)}
+
+#stage{
+  flex:1;min-height:0;position:relative;
+  background:#03040a;
+  border:1px solid var(--line);
+  border-radius:16px;
+  overflow:hidden;
+  box-shadow:0 18px 50px rgba(0,0,0,.45);
+}
+#stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+
+#empty{
+  position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+  color:var(--dim);padding:24px;
+  background:radial-gradient(500px 260px at 50% 45%, rgba(255,180,46,.05), transparent 70%);
+}
+.empty-box{max-width:360px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.empty-ico{
+  width:56px;height:56px;border-radius:16px;
+  background:rgba(255,255,255,.04);border:1px solid var(--line-strong);
+  display:grid;place-items:center;color:var(--lamp);margin-bottom:4px;
+}
+.empty-ico svg{width:26px;height:26px}
+#empty h2{font:700 22px system-ui,sans-serif;color:var(--text);letter-spacing:-.02em}
+#empty p{font-size:14px;color:var(--dim);margin-bottom:6px}
+
+#stats{
+  position:absolute;left:14px;bottom:14px;
+  background:rgba(8,10,24,.78);
+  backdrop-filter:blur(8px);
+  border:1px solid var(--line-strong);
+  border-radius:999px;padding:5px 12px;
+  font:600 12px ui-monospace,Menlo,Consolas,monospace;
+  color:var(--lamp);
+}
+#stats:empty{display:none}
+#fsBtn{
+  position:absolute;right:14px;bottom:14px;
+  padding:7px 12px;font-size:12.5px;border-radius:9px;
+  background:rgba(8,10,24,.78);backdrop-filter:blur(8px);
+}
+
+/* sidebar */
+aside{
+  border-left:1px solid var(--line);
+  background:rgba(14,17,34,.65);
+  overflow:auto;padding:12px;
+  display:flex;flex-direction:column;gap:10px;
+}
+.aside-head{
+  display:flex;align-items:center;justify-content:space-between;
+  font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);
+  padding:2px 2px 4px;
+}
+#grid{display:flex;flex-direction:column;gap:10px}
+.tile{
+  position:relative;aspect-ratio:16/10;
+  background:var(--stage);
+  border:1px solid var(--line-strong);
+  border-radius:12px;overflow:hidden;
+  box-shadow:0 6px 18px rgba(0,0,0,.28);
+}
+.tile video{width:100%;height:100%;object-fit:cover}
+.tile .av{
+  position:absolute;inset:0;display:none;place-items:center;
+  background:radial-gradient(circle at 50% 35%, #232852, #12152e);
+}
+.tile .av span{
+  width:52px;height:52px;border-radius:50%;
+  background:linear-gradient(135deg, rgba(255,180,46,.22), rgba(92,107,255,.22));
+  border:1px solid rgba(255,255,255,.14);
+  display:grid;place-items:center;
+  font:700 22px system-ui,sans-serif;color:var(--text);
+}
+.tile.novid .av{display:grid}.tile.novid video{visibility:hidden}
+.tile .nm{
+  position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px);
+  font-size:12px;font-weight:600;
+  background:rgba(5,7,17,.75);backdrop-filter:blur(6px);
+  border:1px solid rgba(255,255,255,.08);
+  padding:3px 9px;border-radius:7px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.tile.muted .nm::after{
+  content:" • Muted";color:var(--danger);font-weight:700;
+}
+
+/* control dock */
+footer{
+  grid-column:1/-1;
+  display:flex;justify-content:center;align-items:center;gap:9px;
+  padding:12px 16px;
+  background:rgba(14,17,34,.95);
+  border-top:1px solid var(--line);
+  flex-wrap:wrap;
+}
+.ctl{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:10px 16px;border-radius:999px;
+  background:var(--panel-2);
+  border:1px solid var(--line-strong);
+  font-weight:600;font-size:13.5px;
+  transition:transform .12s, background .15s, border-color .15s, box-shadow .15s;
+}
+.ctl:hover{border-color:rgba(255,255,255,.32);background:#262c52;transform:translateY(-1px)}
+.ctl:active{transform:translateY(0)}
+.ctl.on{
+  background:linear-gradient(135deg, var(--lamp), var(--lamp-2));
+  color:var(--lamp-ink);border-color:transparent;
+  box-shadow:0 4px 16px rgba(255,180,46,.25);
+}
+.ctl.on:hover{background:linear-gradient(135deg, #ffc14d, #ffa32e)}
+.ctl.off{
+  background:rgba(255,93,108,.12);
+  border-color:rgba(255,93,108,.45);
+  color:#ff8a95;
+}
+.ctl.off:hover{background:rgba(255,93,108,.2)}
+.ctl.leave{
+  background:rgba(255,93,108,.16);
+  border-color:rgba(255,93,108,.45);
+  color:#ff949e;
+  margin-left:6px;
+}
+.ctl.leave:hover{background:var(--danger);color:#290005;border-color:var(--danger)}
+.ctl .i-off{display:none}
+.ctl.off .i-on{display:none}
+.ctl.off .i-off{display:block}
+
+/* dialogs */
+dialog{
+  margin:auto;
+  background:linear-gradient(180deg, #1b1f3f, #13162e);
+  color:var(--text);
+  border:1px solid var(--line-strong);
+  border-radius:18px;padding:24px;
+  width:min(460px,92vw);
+  box-shadow:0 28px 80px rgba(0,0,0,.65);
+}
+dialog::backdrop{background:rgba(3,4,12,.68);backdrop-filter:blur(5px)}
+dialog h3{font:700 20px system-ui,sans-serif;letter-spacing:-.02em;margin-bottom:16px;display:flex;align-items:center;gap:9px}
 .g{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .g .full{grid-column:1/-1}
-.chk{display:flex;gap:8px;align-items:center;color:var(--text)}
-.note{color:var(--dim);font-size:13px;margin-top:12px}
-#toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);padding:8px 16px;border-radius:999px;opacity:0;pointer-events:none;transition:opacity .2s}
-#toast.show{opacity:1}
+.chk{display:flex;gap:8px;align-items:center;color:var(--text);font-size:13.5px;cursor:pointer}
+.chk input{accent-color:var(--lamp);width:16px;height:16px}
+.note{color:var(--dim);font-size:12.5px;margin-top:12px;line-height:1.5}
 
-#musList{list-style:none;padding:0;margin:12px 0;max-height:170px;overflow:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--stage)}
-#musList:empty::before{content:"No songs yet. Add some from your computer.";display:block;padding:14px;color:var(--dim);font-size:14px}
-#musList button{width:100%;text-align:left;background:none;border:0;padding:8px 12px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#musList li:last-child button{border-bottom:0}
-#musList button:hover{background:var(--panel)}
-#musList button[aria-current=true]{color:var(--lamp);font-weight:600}
-input[type=range]{accent-color:var(--lamp)}
-@media (max-width:820px){
-  #room{grid-template-columns:1fr;grid-template-rows:auto 1fr auto auto}
-  aside{border-left:0;border-top:1px solid var(--line);flex-direction:row;max-height:130px}
-  .tile{min-width:170px}
-  header .mark b{display:none}
+#toast{
+  position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(6px);
+  background:rgba(23,27,51,.95);
+  border:1px solid var(--line-strong);
+  padding:9px 18px;border-radius:999px;
+  font-size:13.5px;font-weight:500;
+  box-shadow:0 12px 30px rgba(0,0,0,.45);
+  opacity:0;pointer-events:none;transition:opacity .2s, transform .2s;
 }
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* music player */
+#musList{
+  list-style:none;padding:0;margin:12px 0;max-height:175px;overflow:auto;
+  border:1px solid var(--line);border-radius:var(--r);background:var(--stage);
+}
+#musList:empty::before{content:"No songs yet. Click Add songs to load audio files.";display:block;padding:16px;color:var(--dim);font-size:13.5px;text-align:center}
+#musList button{
+  width:100%;text-align:left;background:none;border:0;
+  padding:9px 12px;border-bottom:1px solid var(--line);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13.5px;
+}
+#musList li:last-child button{border-bottom:0}
+#musList button:hover{background:rgba(255,255,255,.04)}
+#musList button[aria-current=true]{color:var(--lamp);font-weight:600;background:rgba(255,180,46,.08)}
+input[type=range]{accent-color:var(--lamp);cursor:pointer}
+
+.eq{display:none;align-items:flex-end;gap:2px;height:12px}
+#musicBtn.on .eq{display:inline-flex}
+#musicBtn.on .i-mus{display:none}
+.eq i{display:block;width:2.5px;background:currentColor;border-radius:2px;animation:eq .7s ease-in-out infinite alternate}
+.eq i:nth-child(2){animation-delay:.2s;height:100%}
+.eq i:nth-child(3){animation-delay:.4s;height:60%}
+@keyframes eq{from{height:30%}to{height:100%}}
+
+@media (max-width:860px){
+  #room{grid-template-columns:1fr;grid-template-rows:auto 1fr auto auto}
+  aside{border-left:0;border-top:1px solid var(--line);max-height:145px}
+  #grid{flex-direction:row}
+  .tile{min-width:165px}
+  header .mark b,.codechip .lbl,.live-pill{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
 
 <section id="lobby">
   <div class="lobby-card">
-    <div class="mark"><i></i><b>FrameRoom</b></div>
-    <h1>Share your screen at up to 100 fps</h1>
-    <p class="lede">Start a room, send people the code, and talk while they watch. Nothing to install.</p>
+    <div class="lobby-top">
+      <div class="mark"><i></i><b>FrameRoom</b></div>
+      <span class="pill-badge">Up to 100 FPS • P2P</span>
+    </div>
 
-    <label class="f" for="nameIn">Your name</label>
-    <input id="nameIn" class="inp" maxlength="24" placeholder="Bash" autocomplete="nickname">
+    <h1>Watch &amp; talk together in real time</h1>
+    <p class="lede">Create a private room, share the 6-letter code, and stream your screen with voice call and synced music.</p>
 
-    <div class="row"><button id="createBtn" class="btn main" style="flex:1">Start a room</button></div>
+    <label class="f" for="nameIn">Your display name</label>
+    <input id="nameIn" class="inp" maxlength="24" placeholder="Enter your name" autocomplete="nickname">
+
+    <div class="row">
+      <button id="createBtn" class="btn main" style="flex:1">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Create new room</span>
+      </button>
+    </div>
 
     <div class="or">or join with a code</div>
+
     <div class="row" style="margin-top:8px">
       <input id="codeIn" class="inp" maxlength="6" placeholder="ABC234" aria-label="Room code" autocomplete="off" spellcheck="false">
-      <button id="joinBtn" class="btn">Join</button>
+      <button id="joinBtn" class="btn">Join room</button>
     </div>
+
     <p id="err" role="alert"></p>
-    <p class="fine">Best in Chrome or Edge on a desktop. Your browser will ask for microphone access when you enter.</p>
+
+    <div class="features">
+      <div class="feat"><strong>100 FPS Share</strong>Screen, window or tab</div>
+      <div class="feat"><strong>Voice &amp; Cam</strong>Crystal-clear P2P call</div>
+      <div class="feat"><strong>Live Music</strong>Streamed in stereo</div>
+    </div>
+    <p class="fine">Best in Chrome or Edge on desktop. Microphone permission is requested on entry.</p>
   </div>
 </section>
 
 <section id="room" hidden>
   <header>
     <div class="mark"><i></i><b>FrameRoom</b></div>
+    <span class="live-pill"><span class="dot"></span><span id="roomCount">1 in room</span></span>
     <div class="codechip">
+      <span class="lbl">Room</span>
       <code id="codeShow"></code>
       <button class="btn" id="copyCode">Copy code</button>
       <button class="btn" id="copyLink">Copy link</button>
@@ -138,22 +431,69 @@ input[type=range]{accent-color:var(--lamp)}
     <div id="tabs"></div>
     <div id="stage">
       <video id="stageVideo" autoplay playsinline hidden></video>
-      <div id="empty"><div><h2>Nobody is sharing yet</h2><p>Press Share screen to start. Everyone in the room sees it live.</p></div></div>
+      <div id="empty">
+        <div class="empty-box">
+          <div class="empty-ico">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </div>
+          <h2>Nobody is sharing yet</h2>
+          <p>Share an entire monitor, app window, or browser tab up to 100 fps.</p>
+          <button class="btn main" id="quickShareBtn">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 12V7m0 0-3 3m3-3 3 3"/></svg>
+            <span>Share screen</span>
+          </button>
+        </div>
+      </div>
       <div id="stats"></div>
-      <button id="fsBtn" class="btn" hidden>Full screen</button>
+      <button id="fsBtn" class="btn" hidden>
+        <svg class="ico" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        <span>Full screen</span>
+      </button>
     </div>
   </div>
 
-  <aside id="grid" aria-label="People in the room"></aside>
+  <aside aria-label="People in the room">
+    <div class="aside-head"><span>Participants</span><span id="peerCount">1</span></div>
+    <div id="grid"></div>
+  </aside>
 
   <footer>
-    <button class="ctl" id="micBtn">Mute</button>
-    <button class="ctl" id="camBtn">Camera on</button>
-    <button class="ctl" id="shareBtn">Share screen</button>
-    <button class="ctl" id="musicBtn">Music</button>
-    <button class="ctl" id="switchBtn" hidden>Change source</button>
-    <button class="ctl" id="setBtn">Stream settings</button>
-    <button class="ctl leave" id="leaveBtn">Leave</button>
+    <button class="ctl" id="micBtn">
+      <svg class="ico i-on" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+      <svg class="ico i-off" viewBox="0 0 24 24"><path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8"/></svg>
+      <span class="lbl">Mute</span>
+    </button>
+
+    <button class="ctl" id="camBtn">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+      <span class="lbl">Camera on</span>
+    </button>
+
+    <button class="ctl" id="shareBtn">
+      <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+      <span class="lbl">Share screen</span>
+    </button>
+
+    <button class="ctl" id="switchBtn" hidden>
+      <svg class="ico" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+      <span>Change source</span>
+    </button>
+
+    <button class="ctl" id="musicBtn">
+      <svg class="ico i-mus" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      <span class="eq"><i></i><i></i><i></i></span>
+      <span>Music</span>
+    </button>
+
+    <button class="ctl" id="setBtn">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Settings</span>
+    </button>
+
+    <button class="ctl leave" id="leaveBtn">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+      <span>Leave</span>
+    </button>
   </footer>
 </section>
 
@@ -163,42 +503,47 @@ input[type=range]{accent-color:var(--lamp)}
     <div><label class="f" for="fps">Frame rate</label>
       <select id="fps" class="inp"><option value="30">30 fps</option><option value="60">60 fps</option><option value="100" selected>100 fps</option><option value="120">120 fps</option></select></div>
     <div><label class="f" for="res">Resolution</label>
-      <select id="res" class="inp"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="0">Your screen's size</option></select></div>
+      <select id="res" class="inp"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option><option value="0">Native screen size</option></select></div>
     <div><label class="f" for="bitrate">Max bitrate (Mbps per viewer)</label>
-      <select id="bitrate" class="inp"><option value="4">4</option><option value="8">8</option><option value="15" selected>15</option><option value="25">25</option><option value="35">35</option></select></div>
+      <select id="bitrate" class="inp"><option value="4">4</option><option value="6">6</option><option value="10" selected>10</option><option value="15">15</option><option value="25">25</option></select></div>
     <div><label class="f" for="codec">Video codec</label>
       <select id="codec" class="inp"><option value="H264" selected>H.264 (hardware, sharp)</option><option value="VP9">VP9</option><option value="VP8">VP8</option><option value="AV1">AV1</option><option value="auto">Automatic</option></select></div>
     <div class="full"><label class="f" for="degrade">Quality priority</label>
-      <select id="degrade" class="inp"><option value="maintain-resolution" selected>Sharp picture (keep full resolution)</option><option value="balanced">Balanced (resolution + fps)</option><option value="maintain-framerate">Smooth FPS (may blur resolution)</option></select></div>
+      <select id="degrade" class="inp"><option value="maintain-resolution" selected>Sharp picture (never downscale resolution)</option><option value="balanced">Balanced (resolution + fps)</option><option value="maintain-framerate">Smooth FPS (may lower resolution)</option></select></div>
+    <div class="full"><label class="f" for="smoothing">Viewer playback buffer</label>
+      <select id="smoothing" class="inp"><option value="60" selected>Ultra-smooth (60ms buffer — best for movies/Wi-Fi)</option><option value="15">Low latency (15ms — best for gaming)</option></select></div>
     <div class="full"><label class="f" for="hint">Optimise for</label>
       <select id="hint" class="inp"><option value="motion" selected>Smooth motion (games, movies)</option><option value="detail">Sharp text (code, documents)</option></select></div>
     <div class="full"><label class="f" for="surface">Share picker starts on</label>
       <select id="surface" class="inp"><option value="">Let me choose</option><option value="monitor">Entire screen</option><option value="window">A single window</option><option value="browser">A browser tab</option></select></div>
     <label class="chk full"><input type="checkbox" id="sysaudio" checked> Include tab or system audio (tick "Share audio" in the browser's picker)</label>
   </div>
-  <p class="note">Use <strong>Sharp picture</strong> to prevent blur. If streaming to several viewers at 100 fps is heavy for your CPU, lower frame rate to 60 fps or raise bitrate.</p>
+  <p class="note">Tip: Keep the shared window or tab visible (don't minimize or fully cover it), otherwise Chrome/Windows throttles background tabs to 1 fps.</p>
   <div class="row"><button class="btn main" id="closeSet" style="margin-left:auto">Done</button></div>
 </dialog>
 
 <dialog id="music">
-  <h3>Music</h3>
-  <p class="note" style="margin:-6px 0 12px">Songs play from your computer and are mixed into your voice stream, so everyone in the room hears them even if you are not sharing a screen.</p>
-  <div class="row" style="margin-top:0">
-    <button class="btn main" id="musAdd">Add songs</button>
+  <h3>Music Streamer</h3>
+  <p class="note" style="margin:-8px 0 14px">Songs play from your computer in stereo and mix cleanly into your call so everyone hears them while you share.</p>
+  <div class="row" style="margin-top:0;align-items:center">
+    <button class="btn main" id="musAdd">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span>Add songs</span>
+    </button>
     <input id="musicFiles" type="file" accept="audio/*" multiple hidden>
     <label class="chk" style="margin-left:auto"><input type="checkbox" id="musShare" checked> Share with room</label>
   </div>
   <ul id="musList" aria-label="Playlist"></ul>
   <div class="row" style="align-items:center">
     <button class="btn" id="musPrev" aria-label="Previous song">Prev</button>
-    <button class="btn main" id="musPlay" style="min-width:84px">Play</button>
+    <button class="btn main" id="musPlay" style="min-width:92px">Play</button>
     <button class="btn" id="musNext" aria-label="Next song">Next</button>
     <span id="musTime" class="note" style="margin:0 0 0 auto;font-variant-numeric:tabular-nums">0:00 / 0:00</span>
   </div>
   <input id="musSeek" type="range" min="0" max="1000" value="0" aria-label="Seek" style="width:100%;margin-top:12px">
   <div class="g" style="margin-top:10px;align-items:center">
-    <label class="f" style="margin:0">Volume <input id="musVol" type="range" min="0" max="1" step="0.01" value="0.8" style="width:100%"></label>
-    <div><label class="chk"><input type="checkbox" id="musShuf"> Shuffle</label><label class="chk"><input type="checkbox" id="musLoop" checked> Repeat all</label></div>
+    <label class="f" style="margin:0">Volume <input id="musVol" type="range" min="0" max="1" step="0.01" value="0.8" style="width:100%;margin-top:6px"></label>
+    <div style="display:flex;flex-direction:column;gap:6px"><label class="chk"><input type="checkbox" id="musShuf"> Shuffle</label><label class="chk"><input type="checkbox" id="musLoop" checked> Repeat all</label></div>
   </div>
   <p id="musNow" class="note"></p>
   <div class="row"><button class="btn" id="closeMus" style="margin-left:auto">Close</button></div>
@@ -516,6 +861,26 @@ function onSignal(from, data) {
 }
 
 /* ---------- WebRTC (perfect negotiation) ---------- */
+function applyReceiverSmoothing(receiver) {
+  if (!receiver) return;
+  const ms = +$('#smoothing').value || 60;
+  try {
+    if ('jitterBufferTarget' in receiver) {
+      receiver.jitterBufferTarget = ms;
+    } else if ('playoutDelayHint' in receiver) {
+      receiver.playoutDelayHint = ms / 1000;
+    }
+  } catch {}
+}
+
+function applyAllReceiverSmoothing() {
+  peers.forEach((p) => {
+    p.pc.getReceivers().forEach((r) => {
+      if (r.track && r.track.kind === 'video') applyReceiverSmoothing(r);
+    });
+  });
+}
+
 function createPeer(id, name) {
   const pc = new RTCPeerConnection({ iceServers });
   const p = { id, name, pc, polite: myId < id, making: false, ignore: false, streams: new Map(), screenId: null, screenSenders: [], camSender: null, prevBytes: 0, chain: Promise.resolve() };
@@ -533,7 +898,7 @@ function createPeer(id, name) {
     p.streams.set(s.id, s);
     s.onremovetrack = s.onaddtrack = renderAll;
     e.track.onmute = e.track.onunmute = renderAll;
-    if (e.track.kind === 'video') { try { e.receiver.jitterBufferTarget = 0; } catch {} try { e.receiver.playoutDelayHint = 0; } catch {} }
+    if (e.track.kind === 'video') applyReceiverSmoothing(e.receiver);
     renderAll();
   };
   pc.onconnectionstatechange = () => {
@@ -578,9 +943,11 @@ function setCodec(p, sender) {
   const tr = p.pc.getTransceivers().find((t) => t.sender === sender);
   const caps = RTCRtpSender.getCapabilities && RTCRtpSender.getCapabilities('video');
   if (!tr || !caps) return;
-  const first = caps.codecs.filter((c) => c.mimeType.toLowerCase() === ('video/' + pref).toLowerCase());
+  const isPref = (c) => c.mimeType.toLowerCase() === ('video/' + pref).toLowerCase();
+  const profileRank = (c) => (/6400|4d00/i.test(c.sdpFmtpLine || '') ? 2 : /42e0/i.test(c.sdpFmtpLine || '') ? 1 : 0);
+  const first = caps.codecs.filter(isPref).sort((a, b) => profileRank(b) - profileRank(a));
   if (!first.length) return;
-  try { tr.setCodecPreferences([...first, ...caps.codecs.filter((c) => !first.includes(c))]); } catch {}
+  try { tr.setCodecPreferences([...first, ...caps.codecs.filter((c) => !isPref(c))]); } catch {}
 }
 
 function addScreenToPeer(p) {
@@ -628,7 +995,7 @@ async function startScreen() {
   toast(`Capturing ${st.width}×${st.height} at ${Math.round(st.frameRate || 0)} fps`);
   peers.forEach((p) => sig(p.id, { meta: { screen: screenStream.id } }));
   peers.forEach(addScreenToPeer);
-  [300, 1500, 4000].forEach((ms) => setTimeout(applyScreenParams, ms));
+  [300, 1200, 3000].forEach((ms) => setTimeout(applyScreenParams, ms));
   stageSel = 'me';
   updateButtons(); renderAll();
 }
@@ -672,7 +1039,7 @@ function tileFor(id, local) {
   let el = tiles.get(id);
   if (!el) {
     el = document.createElement('div'); el.className = 'tile';
-    el.innerHTML = '<video autoplay playsinline></video><div class="av"></div><span class="nm"></span>';
+    el.innerHTML = '<video autoplay playsinline></video><div class="av"><span></span></div><span class="nm"></span>';
     $('#grid').append(el); tiles.set(id, el);
     if (local) $('#grid').prepend(el);
   }
@@ -685,7 +1052,7 @@ function updateTile(id, name, stream, local) {
   v.muted = !!local;
   if (stream && v.paused) v.play().catch(() => {});
   el.querySelector('.nm').textContent = name + (local ? ' (you)' : '');
-  el.querySelector('.av').textContent = (name || '?').slice(0, 1).toUpperCase();
+  el.querySelector('.av span').textContent = (name || '?').slice(0, 1).toUpperCase();
   const hasVid = !!stream && stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted && t.enabled);
   el.classList.toggle('novid', !hasVid);
   if (local) el.classList.toggle('muted', !hasMic || !micOn);
@@ -700,6 +1067,10 @@ function sharers() {
 
 function renderAll() {
   if (!roomCode) return;
+  const total = peers.size + 1;
+  $('#peerCount').textContent = total;
+  $('#roomCount').textContent = `${total} in room`;
+
   updateTile(myId, myName, micStream, true);
   peers.forEach((p) => {
     const s = [...p.streams.values()].find((x) => x.id !== p.screenId);
@@ -730,9 +1101,12 @@ function updateButtons() {
   const muted = !hasMic || !micOn;
   $('#switchBtn').hidden = !screenStream;
   $('#musicBtn').classList.toggle('on', !mus.el.paused);
-  mic.textContent = muted ? 'Unmute' : 'Mute'; mic.classList.toggle('off', muted);
-  cam.textContent = camTrack ? 'Camera off' : 'Camera on'; cam.classList.toggle('on', !!camTrack);
-  sh.textContent = screenStream ? 'Stop sharing' : 'Share screen'; sh.classList.toggle('on', !!screenStream);
+  mic.querySelector('.lbl').textContent = muted ? 'Unmute' : 'Mute';
+  mic.classList.toggle('off', muted);
+  cam.querySelector('.lbl').textContent = camTrack ? 'Camera off' : 'Camera on';
+  cam.classList.toggle('on', !!camTrack);
+  sh.querySelector('.lbl').textContent = screenStream ? 'Stop sharing' : 'Share screen';
+  sh.classList.toggle('on', !!screenStream);
 }
 
 /* ---------- live stats ---------- */
@@ -778,11 +1152,11 @@ function initAudio(micMedia) {
   micStream.addTrack(micTrack);
 }
 
-// Tune Opus stereo + tell Chrome to start video at high bitrate (instead of 300 kbps).
+// Keep Opus stereo + prevent video BWE from collapsing during quiet/paused scenes.
 function tuneSdp(sdp) {
-  const kbps = (+$('#bitrate').value || 15) * 1000;
-  const startKbps = Math.min(kbps, 6000);
-  const minKbps = Math.min(kbps, 1500);
+  const kbps = (+$('#bitrate').value || 10) * 1000;
+  const startKbps = Math.min(kbps, 8000);
+  const minKbps = Math.min(kbps, 2500);
   return sdp.split(/(?=^m=)/m).map((sec) => {
     if (sec.startsWith('m=audio')) {
       const pts = [...sec.matchAll(/a=rtpmap:(\d+) opus\/48000\/2/g)].map((m) => m[1]);
@@ -829,7 +1203,7 @@ async function applyAudioParams() {
 /* ---------- choose and switch what you share ---------- */
 function getSource(fps, h) {
   const video = { frameRate: { ideal: fps, max: fps } };
-  if (h) { video.height = { ideal: h }; video.width = { ideal: Math.round(h * 16 / 9) }; }
+  if (h) video.height = { ideal: h };
   const surf = $('#surface').value; if (surf) video.displaySurface = surf;
   return navigator.mediaDevices.getDisplayMedia({
     video,
@@ -855,7 +1229,7 @@ async function switchSource() {
     if (as) as.replaceTrack(nat || null).catch(console.warn);
     else if (nat) { const s = p.pc.addTrack(nat, screenStream); s._kind = 'audio'; p.screenSenders.push(s); }
   });
-  [300, 1500].forEach((ms) => setTimeout(applyScreenParams, ms));
+  [300, 1200].forEach((ms) => setTimeout(applyScreenParams, ms));
   const st = nvt.getSettings();
   toast(`Now sharing ${st.width}×${st.height} at ${Math.round(st.frameRate || 0)} fps`);
   renderAll();
@@ -897,7 +1271,7 @@ function renderMusic() {
   const ul = $('#musList'); ul.innerHTML = '';
   mus.list.forEach((t, i) => {
     const li = document.createElement('li'), b = document.createElement('button');
-    b.textContent = t.name; b.title = t.name; b.setAttribute('aria-current', String(i === mus.i));
+    b.textContent = `${i + 1}. ${t.name}`; b.title = t.name; b.setAttribute('aria-current', String(i === mus.i));
     b.onclick = () => musPlay(i);
     li.append(b); ul.append(li);
   });
@@ -947,11 +1321,13 @@ $('#switchBtn').onclick = switchSource;
 $('#micBtn').onclick = toggleMic;
 $('#camBtn').onclick = toggleCam;
 $('#shareBtn').onclick = () => (screenStream ? stopScreen() : startScreen());
+$('#quickShareBtn').onclick = () => startScreen();
 $('#setBtn').onclick = () => $('#settings').showModal();
 $('#closeSet').onclick = () => $('#settings').close();
 $('#bitrate').onchange = applyScreenParams;
 $('#degrade').onchange = applyScreenParams;
 $('#fps').onchange = applyScreenParams;
+$('#smoothing').onchange = applyAllReceiverSmoothing;
 $('#hint').onchange = () => { if (screenStream) screenStream.getVideoTracks()[0].contentHint = $('#hint').value; };
 $('#copyCode').onclick = () => navigator.clipboard.writeText(roomCode).then(() => toast('Room code copied'));
 $('#copyLink').onclick = () => navigator.clipboard.writeText(`${location.origin}/?r=${roomCode}`).then(() => toast('Invite link copied'));
