@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>FrameRoom Mobile</title>
+<script src="detect.js"></script>
+<style>
+:root{
+  --bg:#0b0c0f;
+  --rail:#07080a;
+  --surface:#121419;
+  --surface-2:#1b1e26;
+  --stage:#050608;
+  --line:#232630;
+  --line-hi:#383e4d;
+  --text:#f3f4f6;
+  --muted:#8e93a2;
+  --accent:#eab308;
+  --accent-ink:#1a1300;
+  --ok:#22c55e;
+  --danger:#ef4444;
+  --warn:#f59e0b;
+  --r:10px;
+}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;height:100dvh;overflow:hidden}
+body{
+  background:var(--bg);color:var(--text);
+  font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  touch-action:manipulation;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+svg.ico{width:19px;height:19px;flex:none;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+
+/* 16px prevents iOS Safari auto-zoom on focus */
+.inp,select,textarea{
+  width:100%;background:var(--bg);border:1px solid var(--line);
+  border-radius:var(--r);padding:11px 12px;font-size:16px;
+}
+.inp:focus,select:focus,textarea:focus{border-color:var(--line-hi);outline:none}
+label.f{display:block;color:var(--muted);font-size:12.5px;font-weight:500;margin-bottom:5px}
+
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:1px solid var(--line);background:var(--surface-2);
+  border-radius:var(--r);padding:10px 14px;min-height:42px;
+  font-weight:500;font-size:14px;white-space:nowrap;
+}
+.btn:active:not(:disabled){background:#262b36}
+.btn:disabled{opacity:.45}
+.btn.main{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}
+.btn.accent{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.btn.danger{border-color:rgba(239,68,68,.5);color:#f87171}
+.btn.sm{padding:6px 10px;min-height:34px;font-size:13px;border-radius:8px}
+.btn.ico-only{width:40px;height:40px;min-height:40px;padding:0}
+.row{display:flex;gap:8px;align-items:center}
+.chk{display:flex;gap:10px;align-items:center;font-size:14px;min-height:36px}
+.chk input{accent-color:var(--accent);width:18px;height:18px}
+.note{color:var(--muted);font-size:12.5px;line-height:1.45}
+
+/* ---------- AUTH ---------- */
+#authScreen{height:100%;display:grid;place-items:center;padding:20px;overflow:auto}
+.auth-card{width:min(380px,100%);background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px}
+.brand{display:flex;align-items:center;gap:9px;margin-bottom:18px}
+.brand-mark{width:20px;height:20px;border-radius:5px;border:2px solid var(--text);display:grid;place-items:center}
+.brand-mark::after{content:"";width:6px;height:6px;background:var(--accent);border-radius:1px}
+.brand b{font-size:16px;font-weight:600}
+.auth-card h1{font-size:20px;font-weight:600;margin-bottom:4px}
+.auth-card p.sub{color:var(--muted);font-size:13.5px;margin-bottom:18px}
+.field{margin-bottom:12px}
+#authErr{color:#f87171;font-size:13px;min-height:18px;margin-top:10px}
+
+/* ---------- MOBILE APP SHELL ---------- */
+#app{
+  height:100%;
+  display:grid;
+  grid-template-rows:1fr auto;
+  grid-template-columns:1fr;
+}
+
+/* Tab visibility controlled by body[data-mob] */
+#serverRail,#channelSidebar,#workspace{display:none}
+body[data-mob="nav"] #serverRail{display:flex}
+body[data-mob="nav"] #channelSidebar{display:flex;flex:1}
+body[data-mob="main"] #workspace,
+body[data-mob="call"] #workspace{display:flex}
+
+/* Channels / Servers Page (data-mob="nav") */
+body[data-mob="nav"] #app{grid-template-rows:auto 1fr auto}
+#serverRail{
+  grid-row:1;
+  background:var(--rail);border-bottom:1px solid var(--line);
+  padding:10px 12px;gap:8px;align-items:center;overflow-x:auto;flex-direction:row;
+}
+#serverList{display:flex;flex-direction:row!important;gap:8px;align-items:center}
+.srv-btn{
+  width:44px;height:44px;border-radius:12px;border:1px solid var(--line);
+  background:var(--surface-2);font-weight:700;font-size:13px;display:grid;place-items:center;flex:none;
+}
+.srv-btn.active{background:var(--text);color:var(--bg);border-color:var(--text)}
+.rail-sep{width:1px;height:26px;background:var(--line);flex:none}
+.srv-btn.tool{color:var(--muted);padding:0 10px;width:auto;min-width:44px}
+
+#channelSidebar{
+  grid-row:2;
+  background:var(--surface);flex-direction:column;min-height:0;
+}
+.srv-header{
+  padding:12px 14px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.srv-header h2{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chan-scroll{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:16px}
+.chan-group-head{
+  display:flex;align-items:center;justify-content:space-between;
+  font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:0 4px 6px;
+}
+.icon-btn{background:var(--surface-2);border:1px solid var(--line);color:var(--text);padding:4px 10px;border-radius:6px;font-size:13px}
+.chan-item{
+  width:100%;text-align:left;background:none;border:0;padding:11px 10px;border-radius:8px;
+  display:flex;align-items:center;gap:8px;color:var(--muted);font-size:15px;
+}
+.chan-item.active{background:var(--surface-2);color:var(--text);font-weight:600}
+.chan-badge{margin-left:auto;font-size:11.5px;font-weight:700;background:var(--danger);color:#fff;padding:1px 7px;border-radius:99px}
+.voice-occupants{padding-left:24px;display:flex;flex-direction:column;gap:4px;margin:2px 0 6px}
+.voice-occ{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:7px}
+.voice-occ .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.voice-occ.bot .dot{background:var(--accent)}
+
+#reconnectBar{
+  padding:10px 12px;background:#2b1e08;border-top:1px solid #5c3f0e;
+  font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+#meStrip{
+  padding:10px 12px;border-top:1px solid var(--line);background:var(--rail);
+  display:flex;align-items:center;gap:10px;
+}
+.av-sm{
+  width:34px;height:34px;border-radius:50%;background:var(--surface-2);border:1px solid var(--line);
+  display:grid;place-items:center;font-size:13px;font-weight:600;flex:none;overflow:hidden;
+}
+.av-sm img{width:100%;height:100%;object-fit:cover}
+.me-info{min-width:0;flex:1}
+.me-info strong{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me-info span{display:block;font-size:12px;color:var(--muted);text-transform:capitalize}
+
+/* ---------- WORKSPACE ---------- */
+#workspace{grid-row:1;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.top-bar{
+  height:48px;flex:none;padding:0 12px;border-bottom:1px solid var(--line);background:var(--surface);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.top-bar h3{font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+#workspaceBody{flex:1;min-height:0;display:flex;flex-direction:column!important}
+#mainColumn{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+
+/* Mobile Call Section Behavior */
+body[data-mob="main"] #mainColumn{flex:none!important}
+body[data-mob="main"] #callSection #stageWrap,
+body[data-mob="main"] #callSection #participantsRow,
+body[data-mob="main"] #callSection #callControls{display:none!important}
+body[data-mob="main"] #callSection #miniCallBar{display:flex}
+body[data-mob="main"] #callSection{border-bottom:1px solid var(--line);background:var(--surface-2)}
+body[data-mob="main"] #chatView{width:100%!important;flex:1!important;border-left:0!important}
+
+body[data-mob="call"] #callSection{flex:1!important;display:flex;flex-direction:column;min-height:0}
+body[data-mob="call"] #callSection #miniCallBar{display:none!important}
+body[data-mob="call"] .view-pane{display:none!important}
+
+#miniCallBar{display:none;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px}
+.mini-status{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.mini-status .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+
+#audioUnlockBar{
+  background:#231b09;border-bottom:1px solid #594312;padding:8px 12px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;
+}
+
+#stageWrap{flex:1;min-height:0;position:relative;display:flex;flex-direction:column;padding:6px;background:#000}
+#stageWrap:fullscreen, #stageWrap:-webkit-full-screen{padding:0;width:100%;height:100%}
+#tabs{display:flex;gap:6px;padding-bottom:6px;overflow-x:auto}
+#tabs:empty{display:none}
+#tabs button{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 10px;font-size:12.5px;white-space:nowrap}
+#tabs button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
+
+#stage{flex:1;min-height:0;position:relative;background:#000;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+#stage video, #watchVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#watchFrame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+
+#emptyStage{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);padding:20px;font-size:14px}
+#stats{
+  position:absolute;left:8px;top:8px;z-index:4;background:rgba(11,12,15,.85);border:1px solid var(--line);
+  border-radius:5px;padding:3px 8px;font:11.5px ui-monospace,monospace;color:var(--muted);pointer-events:none;
+}
+#stats:empty{display:none}
+#fsBtn{position:absolute;right:8px;top:8px;z-index:5;width:36px;height:36px;padding:0;background:rgba(11,12,15,.88)}
+
+/* Mobile YouTube Activity */
+#ytPanel{position:absolute;inset:0;z-index:4;background:#0b0c10;display:flex;flex-direction:column;min-height:0}
+.yt-topbar{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--surface);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.yt-brand{font-weight:700;font-size:13px;color:#ff4444}
+.yt-search-wrap{flex:1;min-width:150px;display:flex;gap:6px}
+.yt-search-wrap .inp{padding:7px 10px}
+.yt-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.yt-player-wrap{height:48%;min-height:175px;background:#000;border-bottom:1px solid var(--line);flex:none}
+.yt-player-wrap iframe{width:100%;height:100%;border:0}
+.yt-grid-wrap{flex:1;overflow-y:auto;padding:8px}
+.yt-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.yt-card{background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;text-align:left;padding:0;display:flex;flex-direction:column}
+.yt-card img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
+.yt-card-info{padding:6px}
+.yt-card-title{font-size:12px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.yt-card-ch{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+#watchBar{
+  position:absolute;left:8px;right:8px;bottom:56px;z-index:5;
+  background:rgba(11,12,15,.92);border:1px solid var(--line);
+  border-radius:8px;padding:6px 8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+}
+#watchStatus{font-size:12px;color:var(--muted);margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+
+#fsControls{
+  display:none;position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:6;
+  background:rgba(15,17,22,.92);border:1px solid var(--line-hi);
+  border-radius:12px;padding:6px 8px;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:94vw;
+}
+#stageWrap:fullscreen #fsControls,
+#stageWrap:-webkit-full-screen #fsControls{display:flex;opacity:0;transition:opacity .18s}
+#stageWrap:fullscreen.fs-show #fsControls,
+#stageWrap:-webkit-full-screen.fs-show #fsControls{opacity:1}
+
+/* Participants Strip */
+#participantsRow{
+  display:flex;gap:8px;padding:6px 8px;overflow-x:auto;
+  border-top:1px solid var(--line);background:var(--surface);flex:none;
+}
+.tile{
+  position:relative;width:100px;height:58px;flex:none;
+  background:var(--bg);border:2px solid var(--line);border-radius:8px;overflow:hidden;
+}
+.tile.speaking{border-color:var(--ok);box-shadow:0 0 0 2px rgba(34,197,94,.4)}
+.tile video{width:100%;height:100%;object-fit:cover}
+.tile .av{position:absolute;inset:0;display:none;place-items:center;background:var(--surface-2)}
+.tile .av-circle{width:28px;height:28px;border-radius:50%;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;font-size:12px;font-weight:600;overflow:hidden}
+.tile .av-circle img{width:100%;height:100%;object-fit:cover}
+.tile.novid .av{display:grid}.tile.novid video{visibility:hidden}
+.tile .nm{position:absolute;left:3px;bottom:3px;max-width:calc(100% - 6px);font-size:10.5px;font-weight:600;background:rgba(11,12,15,.84);padding:1px 5px;border-radius:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.muted .nm::after{content:" · M";color:var(--danger)}
+.tile.bot{border-color:rgba(234,179,8,.45)}
+
+/* Thumb-friendly Call Controls */
+#callControls{
+  display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px 10px;background:var(--surface);border-top:1px solid var(--line);flex:none;
+}
+.ctl{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:42px;height:42px;padding:0;border-radius:12px;
+  background:var(--surface-2);border:1px solid var(--line);
+}
+.ctl.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.ctl.off{border-color:rgba(239,68,68,.5);color:#f87171}
+.ctl.danger{border-color:rgba(239,68,68,.5);color:#f87171}
+.ctl .i-off, .btn .i-off{display:none}
+.ctl.off .i-on, .btn.off .i-on{display:none}
+.ctl.off .i-off, .btn.off .i-off{display:block}
+
+/* ---------- CONTENT PANELS ---------- */
+.view-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+#msgList{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.msg{display:flex;gap:10px;align-items:flex-start}
+.msg-body{min-width:0;flex:1}
+.msg-meta{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+.msg-meta strong{font-size:14px}
+.msg-meta .bot-tag{font-size:10px;font-weight:700;background:var(--accent);color:var(--accent-ink);padding:1px 5px;border-radius:4px}
+.msg-meta time{font-size:11px;color:var(--muted)}
+.msg-text{font-size:14.5px;word-break:break-word;white-space:pre-wrap}
+.msg-embed{margin-top:5px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--surface);border-radius:4px;font-size:13px;color:var(--muted)}
+#chatForm{padding:8px 10px;border-top:1px solid var(--line);background:var(--surface);display:flex;gap:8px}
+
+.scroll-pad{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+.card h4{font-size:15px;font-weight:600;margin-bottom:10px}
+.grid-2{display:grid;grid-template-columns:1fr;gap:10px}
+.tag{font-size:11px;font-weight:600;padding:2px 7px;border-radius:4px;border:1px solid var(--line)}
+.tag.urgent{border-color:var(--danger);color:#f87171}
+.tag.important{border-color:var(--warn);color:var(--warn)}
+.item-row{padding:10px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.item-row a{color:var(--accent);text-decoration:none;word-break:break-all;font-size:13px}
+
+.music-bar{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);margin-top:8px}
+#botNowPlaying{flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#botEmbedWrap{margin-top:10px;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#000}
+#botEmbedFrame{width:100%;height:152px;border:0;display:block}
+#botQueueList:empty{display:none}
+
+.av-preview{width:50px;height:50px;border-radius:50%;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;font-weight:700;overflow:hidden;flex:none}
+.av-preview img{width:100%;height:100%;object-fit:cover}
+.swatches{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;padding:0}
+.swatch.active{border-color:#fff}
+
+/* ---------- MODALS & TOAST ---------- */
+dialog{
+  margin:auto;background:var(--surface);color:var(--text);
+  border:1px solid var(--line-hi);border-radius:14px;padding:18px;
+  width:94vw;max-height:86dvh;overflow-y:auto;
+}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+dialog h3{font-size:17px;font-weight:600;margin-bottom:12px}
+.tabs-nav{display:flex;gap:6px;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px;flex-wrap:wrap}
+.tabs-nav button{padding:7px 11px;border-radius:8px;border:1px solid transparent;background:none;color:var(--muted);font-size:13.5px}
+.tabs-nav button.active{background:var(--surface-2);border-color:var(--line);color:var(--text)}
+
+#toast{
+  position:fixed;left:50%;bottom:74px;transform:translateX(-50%);z-index:50;
+  background:var(--surface-2);border:1px solid var(--line-hi);
+  padding:8px 14px;border-radius:var(--r);font-size:13px;
+  opacity:0;pointer-events:none;transition:opacity .15s;max-width:90vw;text-align:center;
+}
+#toast.show{opacity:1}
+
+/* ---------- BOTTOM NAVIGATION ---------- */
+#mobileNav{
+  grid-row:3;
+  display:flex;min-height:56px;
+  border-top:1px solid var(--line);background:var(--rail);
+  padding:5px 8px calc(5px + env(safe-area-inset-bottom));gap:6px;align-items:center;
+}
+body:not([data-mob="nav"]) #mobileNav{grid-row:2}
+#mobileNav button{
+  flex:1;padding:9px 6px;border:0;background:none;color:var(--muted);
+  font-size:13px;font-weight:600;border-radius:8px;
+}
+#mobileNav button.active{background:var(--surface-2);color:var(--text)}
+</style>
+</head>
+<body data-mob="main">
+
+<section id="authScreen">
+  <div class="auth-card">
+    <div class="brand"><div class="brand-mark"></div><b>FrameRoom</b></div>
+    <h1>Sign in</h1>
+    <p class="sub">Private workspace. Accounts are created by an admin.</p>
+    <form id="loginForm">
+      <div class="field"><label class="f" for="loginEmail">Email</label><input id="loginEmail" class="inp" type="email" required autocomplete="email" placeholder="you@domain.com"></div>
+      <div class="field"><label class="f" for="loginPass">Password</label><input id="loginPass" class="inp" type="password" required autocomplete="current-password" placeholder="••••••••"></div>
+      <button id="loginBtn" class="btn main" type="submit" style="width:100%;margin-top:6px">Sign in</button>
+    </form>
+    <p id="authErr" role="alert"></p>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <!-- Horizontal Server Bar (visible in Channels tab) -->
+  <nav id="serverRail" aria-label="Servers">
+    <div id="serverList"></div>
+    <div class="rail-sep"></div>
+    <button id="createServerBtn" class="srv-btn tool">+</button>
+    <button id="joinServerBtn" class="srv-btn tool">Join</button>
+  </nav>
+
+  <!-- Channels & Tools Page (data-mob="nav") -->
+  <aside id="channelSidebar">
+    <div class="srv-header">
+      <h2 id="serverTitle">Server</h2>
+      <button id="copyInviteBtn" class="btn sm">Invite</button>
+    </div>
+
+    <div class="chan-scroll">
+      <div>
+        <div class="chan-group-head"><span>Text Channels</span><button id="addTextChanBtn" class="icon-btn" hidden>+ New</button></div>
+        <div id="textChannels"></div>
+      </div>
+
+      <div>
+        <div class="chan-group-head"><span>Voice Channels</span><button id="addVoiceChanBtn" class="icon-btn" hidden>+ New</button></div>
+        <div id="voiceChannels"></div>
+      </div>
+
+      <div>
+        <div class="chan-group-head"><span>Workspace</span></div>
+        <button id="navNotesBtn" class="chan-item">Important Notes <span id="notesBadge" class="chan-badge" hidden>0</span></button>
+        <button id="navLinksBtn" class="chan-item">Saved Links</button>
+        <button id="navBotsBtn" class="chan-item">Music &amp; Bots</button>
+      </div>
+    </div>
+
+    <div id="reconnectBar" hidden>
+      <span id="reconnectText">Reconnecting…</span>
+      <button id="rejoinCallBtn" class="btn sm accent" hidden>Rejoin</button>
+    </div>
+
+    <div id="meStrip">
+      <div class="av-sm" id="meAv">?</div>
+      <div class="me-info"><strong id="meName">User</strong><span id="meStatus">online</span></div>
+      <button id="openUserSettingsBtn" class="btn sm">Settings</button>
+    </div>
+  </aside>
+
+  <!-- Main Workspace (Chat / Tools / Call Stage) -->
+  <main id="workspace">
+    <div class="top-bar">
+      <h3 id="viewTitle"># general</h3>
+      <div class="row">
+        <button id="toggleSideChatBtn" hidden></button>
+        <button id="quickRejoinBtn" class="btn sm accent" hidden>Rejoin call</button>
+      </div>
+    </div>
+
+    <div id="workspaceBody">
+      <div id="mainColumn">
+        <section id="callSection" class="full-stage" hidden>
+          <div id="audioUnlockBar" hidden>
+            <span>Tap to enable call audio</span>
+            <button id="unlockAudioBtn" class="btn sm accent">Enable Audio</button>
+          </div>
+
+          <div id="miniCallBar">
+            <div class="mini-status"><span class="dot"></span><span id="miniCallName">Connected</span></div>
+            <div class="row">
+              <button id="miniExpandBtn" class="btn sm main">Stage</button>
+              <button id="miniMuteBtn" class="btn sm ico-only" aria-label="Mute">
+                <svg class="ico i-on" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg>
+                <svg class="ico i-off" viewBox="0 0 24 24"><path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8"/></svg>
+              </button>
+              <button id="miniLeaveBtn" class="btn sm danger ico-only" aria-label="Leave">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="M23 1L1 23"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="stageWrap">
+            <div id="tabs"></div>
+            <div id="stage">
+              <video id="stageVideo" autoplay playsinline hidden></video>
+              <video id="watchVideo" controls playsinline hidden></video>
+              <iframe id="watchFrame" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen hidden></iframe>
+
+              <div id="ytPanel" hidden>
+                <div class="yt-topbar">
+                  <span class="yt-brand">YouTube</span>
+                  <div class="yt-search-wrap">
+                    <input id="ytSearchIn" class="inp" placeholder="Search YouTube or paste link…">
+                    <button id="ytSearchBtn" class="btn sm main ico-only" aria-label="Search">
+                      <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                    </button>
+                  </div>
+                  <button id="ytHomeBtn" class="btn sm">Home</button>
+                  <button id="ytSyncModeBtn" class="btn sm accent">Watch Together</button>
+                  <button id="ytCloseBtn" class="btn sm danger ico-only" aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+                </div>
+                <div class="yt-body">
+                  <div id="ytPlayerWrap" class="yt-player-wrap" hidden><iframe id="ytPlayerFrame" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
+                  <div class="yt-grid-wrap"><p id="ytHint" class="note" style="margin-bottom:8px"></p><div id="ytResultsGrid" class="yt-grid"></div></div>
+                </div>
+              </div>
+
+              <div id="emptyStage"><div>Open YouTube, Watch Together, or wait for a screen share.</div></div>
+              <div id="stats"></div>
+              <button id="fsBtn" class="btn sm" aria-label="Fullscreen">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              </button>
+
+              <div id="watchBar" hidden>
+                <span id="watchStatus">Watch Together</span>
+                <button id="watchPlayBtn" class="btn sm accent ico-only" aria-label="Play or Pause"><svg class="ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+                <button id="watchSyncBtn" class="btn sm ico-only" aria-label="Sync"><svg class="ico" viewBox="0 0 24 24"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></button>
+                <button id="watchPopoutBtn" class="btn sm ico-only" aria-label="Open tab"><svg class="ico" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3"/></svg></button>
+                <button id="watchStopBtn" class="btn sm danger ico-only" aria-label="Stop"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>
+              </div>
+
+              <div id="fsControls">
+                <button id="fsMuteBtn" class="ctl" aria-label="Mute"><svg class="ico i-on" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg><svg class="ico i-off" viewBox="0 0 24 24"><path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8"/></svg></button>
+                <button id="fsCamBtn" class="ctl" aria-label="Camera"><svg class="ico" viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
+                <button id="fsShareBtn" class="ctl" aria-label="Share"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+                <button id="fsWatchPlayBtn" class="ctl" aria-label="Play or Pause" hidden><svg class="ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+                <button id="fsExitBtn" class="ctl" aria-label="Exit fullscreen"><svg class="ico" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg></button>
+              </div>
+            </div>
+          </div>
+
+          <div id="participantsRow"></div>
+
+          <div id="callControls">
+            <button id="micBtn" class="ctl" aria-label="Mute"><svg class="ico i-on" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></svg><svg class="ico i-off" viewBox="0 0 24 24"><path d="M1 1l22 22M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23M12 19v4M8 23h8"/></svg></button>
+            <button id="camBtn" class="ctl" aria-label="Camera"><svg class="ico" viewBox="0 0 24 24"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></button>
+            <button id="shareBtn" class="ctl" aria-label="Share screen"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+            <button id="switchBtn" class="ctl" aria-label="Change source" hidden><svg class="ico" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+            <button id="ytOpenBtn" class="ctl" aria-label="YouTube"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><polygon points="10 9 16 12 10 15 10 9"/></svg></button>
+            <button id="watchOpenBtn" class="ctl" aria-label="Watch Together"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 12h20"/></svg></button>
+            <button id="musicBtn" class="ctl" aria-label="Music"><svg class="ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></button>
+            <button id="callSetBtn" class="ctl" aria-label="Settings"><svg class="ico" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></button>
+            <button id="leaveCallBtn" class="ctl danger" aria-label="Disconnect"><svg class="ico" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="M23 1L1 23"/></svg></button>
+          </div>
+        </section>
+
+        <!-- NOTES -->
+        <section id="notesView" class="view-pane" hidden>
+          <div class="scroll-pad">
+            <form id="noteForm" class="card">
+              <h4>Send Important Note</h4>
+              <div class="grid-2" style="margin-bottom:8px">
+                <div><label class="f" for="noteTarget">Recipient</label><select id="noteTarget"><option value="all">Everyone in server</option></select></div>
+                <div><label class="f" for="notePriority">Priority</label><select id="notePriority"><option value="important">Important</option><option value="urgent">Urgent</option><option value="info">Info</option></select></div>
+              </div>
+              <div style="margin-bottom:8px"><label class="f" for="noteTitle">Title</label><input id="noteTitle" class="inp" maxlength="80" required placeholder="Short headline"></div>
+              <div style="margin-bottom:10px"><label class="f" for="noteBody">Message</label><textarea id="noteBody" rows="3" maxlength="2000" required placeholder="Write note…"></textarea></div>
+              <button class="btn main" type="submit" style="width:100%">Send Note</button>
+            </form>
+            <div id="notesList" style="display:flex;flex-direction:column;gap:8px"></div>
+          </div>
+        </section>
+
+        <!-- LINKS -->
+        <section id="linksView" class="view-pane" hidden>
+          <div class="scroll-pad">
+            <form id="linkForm" class="card">
+              <h4>Save a Link</h4>
+              <div class="grid-2" style="margin-bottom:8px">
+                <div><label class="f" for="linkTitle">Title</label><input id="linkTitle" class="inp" maxlength="80" required placeholder="Title"></div>
+                <div><label class="f" for="linkCat">Category</label><select id="linkCat"><option value="Manga / Anime">Manga / Anime</option><option value="Video Creation">Video Creation</option><option value="Movies / Shows">Movies / Shows</option><option value="Music">Music</option><option value="Tools">Tools</option><option value="Other">Other</option></select></div>
+              </div>
+              <div class="grid-2" style="margin-bottom:10px">
+                <div><label class="f" for="linkUrl">URL</label><input id="linkUrl" class="inp" type="url" required placeholder="https://..."></div>
+                <div><label class="f" for="linkNote">Note</label><input id="linkNote" class="inp" maxlength="120" placeholder="Optional note"></div>
+              </div>
+              <button class="btn main" type="submit" style="width:100%">Save Link</button>
+            </form>
+
+            <div class="card">
+              <div class="grid-2" style="margin-bottom:10px">
+                <input id="linkSearch" class="inp" placeholder="Search links…">
+                <div class="row">
+                  <select id="linkFilterCat"><option value="ALL">All</option><option value="Manga / Anime">Manga / Anime</option><option value="Video Creation">Video Creation</option><option value="Movies / Shows">Movies / Shows</option><option value="Music">Music</option><option value="Tools">Tools</option><option value="Other">Other</option></select>
+                  <select id="linkSort"><option value="newest">Newest</option><option value="alpha">A–Z</option><option value="category">Category</option></select>
+                </div>
+              </div>
+              <div id="linksList" style="display:flex;flex-direction:column;gap:8px"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- MUSIC -->
+        <section id="botsView" class="view-pane" hidden>
+          <div class="scroll-pad">
+            <div class="card">
+              <div class="row" style="justify-content:space-between;margin-bottom:10px;flex-wrap:wrap">
+                <div><h4 style="margin:0">Music</h4><span id="botSpotifyStatus" class="note">Spotify: not connected</span></div>
+                <div class="row">
+                  <button id="botSpotifyAuthBtn" class="btn sm main">Connect Spotify</button>
+                  <button id="botShareTabBtn" class="btn sm ico-only" aria-label="Share tab"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></button>
+                  <button id="botJoinVoiceBtn" class="btn sm ico-only" aria-label="Join voice"><svg class="ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></button>
+                </div>
+              </div>
+              <div class="row">
+                <input id="botUrlInput" class="inp" placeholder="Search song or paste URL">
+                <button id="botAddUrlBtn" class="btn main ico-only" aria-label="Add"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+                <button id="botAddFilesBtn" class="btn ico-only" aria-label="Files"><svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
+                <input id="botFilesInput" type="file" accept="audio/*" multiple hidden>
+              </div>
+              <div class="music-bar">
+                <span id="botNowPlaying">Idle</span>
+                <button id="botPlayBtn" class="btn sm main ico-only" aria-label="Play"><svg class="ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg></button>
+                <button id="botSkipBtn" class="btn sm ico-only" aria-label="Skip"><svg class="ico" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg></button>
+                <button id="botStopBtn" class="btn sm danger ico-only" aria-label="Stop"><svg class="ico" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></svg></button>
+              </div>
+              <div class="row" style="margin-top:8px"><span class="note" style="margin:0">Vol</span><input id="botVol" type="range" min="0" max="1" step="0.01" value="0.7" style="flex:1"></div>
+              <div id="botEmbedWrap" hidden><iframe id="botEmbedFrame" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe></div>
+              <div id="botQueueList" style="display:flex;flex-direction:column;gap:6px;margin-top:10px"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- CHAT -->
+      <section id="chatView" class="view-pane">
+        <div id="msgList"></div>
+        <form id="chatForm">
+          <input id="chatInput" class="inp" maxlength="2000" placeholder="Message or !play, !poll…" autocomplete="off">
+          <button class="btn main" type="submit">Send</button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <nav id="mobileNav" aria-label="Mobile navigation">
+    <button data-mob-tab="nav">Channels</button>
+    <button data-mob-tab="main" class="active">Chat</button>
+    <button data-mob-tab="call">Stage</button>
+  </nav>
+</div>
+
+<!-- WATCH TOGETHER MODAL -->
+<dialog id="watchModal">
+  <h3>Watch Together</h3>
+  <p class="note" style="margin:-4px 0 10px">Paste a movie link (e.g. <code>https://shuttletv.pk/watch/1726</code>) or <code>.mp4</code> URL.</p>
+  <div class="field"><label class="f" for="watchUrlIn">URL</label><input id="watchUrlIn" class="inp" type="url" placeholder="https://shuttletv.pk/watch/1726"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button id="closeWatchModal" class="btn">Cancel</button>
+    <button id="startWatchBtn" class="btn main">Load</button>
+  </div>
+</dialog>
+
+<!-- SETTINGS MODAL -->
+<dialog id="userSettingsModal">
+  <h3>Settings</h3>
+  <div class="tabs-nav">
+    <button class="active" data-set-tab="profilePane">Profile</button>
+    <button data-set-tab="streamPane">Stage &amp; API</button>
+    <button id="adminTabBtn" data-set-tab="adminPane" hidden>Admin</button>
+  </div>
+
+  <div id="profilePane">
+    <div class="row" style="margin-bottom:12px">
+      <div class="av-preview" id="setAvatarPreview">?</div>
+      <div class="row" style="flex-wrap:wrap">
+        <button id="setAvatarBtn" class="btn sm">Upload avatar</button>
+        <button id="removeAvatarBtn" class="btn sm danger">Remove</button>
+        <input id="setAvatarFile" type="file" accept="image/*" hidden>
+      </div>
+    </div>
+    <div class="grid-2" style="margin-bottom:10px">
+      <div><label class="f" for="setName">Display name</label><input id="setName" class="inp" maxlength="32"></div>
+      <div><label class="f" for="setStatus">Status</label><select id="setStatus"><option value="online">Online</option><option value="away">Away</option><option value="busy">Do Not Disturb</option></select></div>
+    </div>
+    <div class="field">
+      <label class="f" for="setNameColor">Name color</label>
+      <div class="row">
+        <input id="setNameColor" type="color" value="#f3f4f6" style="width:44px;height:36px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:2px">
+        <div class="swatches" id="colorSwatches">
+          <button type="button" class="swatch" data-color="#f3f4f6" style="background:#f3f4f6"></button>
+          <button type="button" class="swatch" data-color="#eab308" style="background:#eab308"></button>
+          <button type="button" class="swatch" data-color="#38bdf8" style="background:#38bdf8"></button>
+          <button type="button" class="swatch" data-color="#34d399" style="background:#34d399"></button>
+          <button type="button" class="swatch" data-color="#f472b6" style="background:#f472b6"></button>
+          <button type="button" class="swatch" data-color="#a78bfa" style="background:#a78bfa"></button>
+        </div>
+      </div>
+    </div>
+    <div class="field"><label class="f" for="micSelect">Microphone</label><select id="micSelect"></select></div>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <label class="chk"><input id="notifEnabled" type="checkbox" checked> Sounds</label>
+      <input id="notifVol" type="range" min="0" max="1" step="0.05" value="0.5" style="width:120px">
+    </div>
+    <div class="row" style="justify-content:space-between;margin-top:12px;flex-wrap:wrap">
+      <button id="signOutBtn" class="btn danger">Sign out</button>
+      <a href="/?view=desktop" class="btn sm">Desktop view</a>
+      <button id="saveProfileBtn" class="btn main">Save</button>
+    </div>
+  </div>
+
+  <div id="streamPane" hidden>
+    <div class="grid-2" style="margin-bottom:10px">
+      <div><label class="f" for="layoutMode">Screen layout</label><select id="layoutMode"><option value="stage" selected>Standard</option><option value="theater">Wide theater</option><option value="grid">Grid</option></select></div>
+      <div><label class="f" for="tileSize">Tile size</label><select id="tileSize"><option value="sm">Small</option><option value="md" selected>Medium</option><option value="lg">Large</option></select></div>
+      <div><label class="f" for="ytApiKeyIn">YouTube API v3 Key</label><input id="ytApiKeyIn" class="inp" type="password" placeholder="AIzaSy..."></div>
+      <div><label class="f" for="qualityPreset">Quality mode</label><select id="qualityPreset"><option value="auto" selected>Auto</option><option value="custom">Custom</option></select></div>
+      <div><label class="f" for="fps">FPS</label><select id="fps"><option value="30">30</option><option value="60">60</option><option value="100" selected>100</option></select></div>
+      <div><label class="f" for="res">Resolution</label><select id="res"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="0">Native</option></select></div>
+      <div><label class="f" for="bitrate">Bitrate (Mbps)</label><select id="bitrate"><option value="4">4</option><option value="6">6</option><option value="10" selected>10</option><option value="15">15</option></select></div>
+      <div><label class="f" for="codec">Codec</label><select id="codec"><option value="H264" selected>H.264</option><option value="VP9">VP9</option><option value="VP8">VP8</option><option value="auto">Auto</option></select></div>
+      <div><label class="f" for="degrade">Priority</label><select id="degrade"><option value="maintain-resolution" selected>Sharp picture</option><option value="balanced">Balanced</option><option value="maintain-framerate">Maintain FPS</option></select></div>
+      <div><label class="f" for="smoothing">Buffer</label><select id="smoothing"><option value="60" selected>Smooth (60ms)</option><option value="15">Low latency</option></select></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="sysaudio" checked> Include system audio</label>
+    <label class="chk"><input type="checkbox" id="lowBatteryMode" checked> Battery saver</label>
+  </div>
+
+  <div id="adminPane" hidden>
+    <form id="adminCreateUserForm" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+      <input id="admName" class="inp" placeholder="Display name" required maxlength="32">
+      <select id="admRole"><option value="member">Member</option><option value="admin">Admin</option></select>
+      <input id="admEmail" class="inp" type="email" placeholder="Email" required>
+      <input id="admPass" class="inp" type="password" placeholder="Password (min 6)" minlength="6" required>
+      <button class="btn main" type="submit">Create Account</button>
+      <p id="admMsg" class="note" style="margin:0"></p>
+    </form>
+    <div id="adminUsersList" style="display:flex;flex-direction:column;gap:6px"></div>
+  </div>
+
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button id="closeSettingsBtn" class="btn">Close</button>
+  </div>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script>
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('[data-mob-tab="main"]');
+  if (!b) return;
+  var n = document.getElementById('notesView'), l = document.getElementById('linksView'), bt = document.getElementById('botsView'), c = document.getElementById('chatView');
+  if (n.hidden && l.hidden && bt.hidden && c.hidden) { c.hidden = false; c.classList.remove('side-drawer'); }
+}, true);
+</script>
+<script src="https://sdk.scdn.co/spotify-player.js" defer></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
