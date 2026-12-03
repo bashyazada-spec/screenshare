@@ -170,13 +170,9 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 #mainColumn{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 
 /* Call Section: Full Stage vs Mini Bar */
-#callSection{
-  background:var(--stage);display:flex;flex-direction:column;min-height:0;
-}
+#callSection{background:var(--stage);display:flex;flex-direction:column;min-height:0}
 #callSection.full-stage{flex:1}
-#callSection.mini-bar{
-  flex:none;border-bottom:1px solid var(--line);background:var(--surface-2);
-}
+#callSection.mini-bar{flex:none;border-bottom:1px solid var(--line);background:var(--surface-2)}
 #callSection.mini-bar #stageWrap,
 #callSection.mini-bar #participantsRow,
 #callSection.mini-bar #callControls{display:none}
@@ -279,9 +275,7 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 
 /* ---------- CONTENT PANELS & SIDE CHAT DRAWER ---------- */
 .view-pane{flex:1;min-height:0;display:flex;flex-direction:column}
-#chatView.side-drawer{
-  flex:none;width:320px;border-left:1px solid var(--line);background:var(--bg);
-}
+#chatView.side-drawer{flex:none;width:320px;border-left:1px solid var(--line);background:var(--bg)}
 #msgList{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
 .msg{display:flex;gap:10px;align-items:flex-start}
 .msg-body{min-width:0;flex:1}
@@ -307,10 +301,7 @@ label.f{display:block;color:var(--muted);font-size:12px;font-weight:500;margin-b
 .item-row a{color:var(--accent);text-decoration:none;word-break:break-all;font-size:13px}
 .item-row a:hover{text-decoration:underline}
 
-/* Bot Embed Player */
-#botEmbedWrap{
-  margin-top:10px;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#000;
-}
+#botEmbedWrap{margin-top:10px;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:#000}
 #botEmbedFrame{width:100%;height:180px;border:0;display:block}
 
 /* ---------- MODALS & TOAST ---------- */
@@ -351,7 +342,6 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
   body[data-mob="main"] #workspace,
   body[data-mob="call"] #workspace{display:flex}
 
-  /* On mobile Chat & Tools tab, collapse call to a clean 1-line bar */
   body[data-mob="main"] #callSection #stageWrap,
   body[data-mob="main"] #callSection #participantsRow,
   body[data-mob="main"] #callSection #callControls{display:none}
@@ -359,7 +349,6 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
   body[data-mob="main"] #callSection{flex:none;border-bottom:1px solid var(--line);background:var(--surface-2)}
   body[data-mob="main"] #chatView.side-drawer{width:100%;flex:1;border-left:0}
 
-  /* On mobile Call Stage tab, give video the entire screen */
   body[data-mob="call"] #callSection{flex:1!important}
   body[data-mob="call"] #callSection #stageWrap{display:flex;padding:4px}
   body[data-mob="call"] #callSection #miniCallBar{display:none}
@@ -465,7 +454,6 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
 
     <div id="workspaceBody">
       <div id="mainColumn">
-        <!-- CALL AREA (FULL STAGE OR 1-LINE MINI BAR) -->
         <section id="callSection" class="full-stage" hidden>
           <div id="miniCallBar">
             <div class="mini-status"><span class="dot"></span><span id="miniCallName">Connected to voice</span></div>
@@ -617,8 +605,14 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
         <section id="botsView" class="view-pane" hidden>
           <div class="scroll-pad">
             <div class="card">
-              <h4>JockieBot (Music Bot)</h4>
-              <p class="note" style="margin-bottom:10px">Supports <strong>YouTube links &amp; playlists</strong>, <strong>Spotify tracks/playlists</strong> (embedded player), <strong>Local audio files</strong>, and <strong>Direct MP3/OGG URLs</strong>. Chat commands: <code>!play &lt;url&gt;</code>, <code>!skip</code>, <code>!pause</code>, <code>!queue</code>, <code>!stop</code>.</p>
+              <div class="row" style="justify-content:space-between;margin-bottom:8px;flex-wrap:wrap">
+                <h4 style="margin:0">JockieBot (Music Bot)</h4>
+                <div class="row">
+                  <span id="botSpotifyStatus" class="note" style="margin:0">Spotify: not connected</span>
+                  <button id="botSpotifyAuthBtn" class="btn sm main">Connect Spotify</button>
+                </div>
+              </div>
+              <p class="note" style="margin-bottom:10px">Supports <strong>Spotify search &amp; playlists</strong> (full tracks for Premium, preview/embed for Free), <strong>YouTube links &amp; playlists</strong>, <strong>Local files</strong>, and <strong>MP3/OGG URLs</strong>. Chat: <code>!play &lt;song or URL&gt;</code>, <code>!skip</code>, <code>!pause</code>, <code>!queue</code>.</p>
               <div class="row" style="flex-wrap:wrap;margin-bottom:10px">
                 <button id="botJoinVoiceBtn" class="btn accent">Add JockieBot to Voice</button>
                 <button id="botAddFilesBtn" class="btn">Load Audio Files</button>
@@ -626,8 +620,8 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
                 <input id="botFilesInput" type="file" accept="audio/*" multiple hidden>
               </div>
               <div class="row" style="margin-bottom:10px">
-                <input id="botUrlInput" class="inp" placeholder="Paste YouTube, Spotify, or direct audio URL">
-                <button id="botAddUrlBtn" class="btn">Queue URL</button>
+                <input id="botUrlInput" class="inp" placeholder="Paste YouTube / Spotify / MP3 URL, or type a song name to search Spotify">
+                <button id="botAddUrlBtn" class="btn">Queue / Search</button>
               </div>
               <div class="row" style="margin-bottom:8px;flex-wrap:wrap">
                 <button id="botPlayBtn" class="btn sm main">Play / Pause</button>
@@ -652,7 +646,7 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
         </section>
       </div>
 
-      <!-- CHAT VIEW (FULL WIDTH OR SIDE DRAWER NEXT TO STAGE) -->
+      <!-- CHAT VIEW -->
       <section id="chatView" class="view-pane">
         <div id="msgList"></div>
         <form id="chatForm">
@@ -785,6 +779,7 @@ dialog h3{font-size:16px;font-weight:600;margin-bottom:12px}
 
 <div id="toast" role="status"></div>
 
+<script src="https://sdk.scdn.co/spotify-player.js" defer></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
