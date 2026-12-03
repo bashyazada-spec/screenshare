@@ -204,42 +204,32 @@ input[type=range]{accent-color:var(--lamp)}
 <div id="toast" role="status"></div>
 
 <script type="module">
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getDatabase, ref, set, get, push, remove, onChildAdded, onChildRemoved, onValue, onDisconnect } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+import { joinRoom as joinP2PRoom, selfId } from 'https://esm.sh/trystero/nostr';
 
-/* ============ SETUP: paste your Firebase web app config here ============ */
-const FIREBASE_CONFIG = {
-  apiKey: 'YOUR_API_KEY',
-  authDomain: 'YOUR_PROJECT.firebaseapp.com',
-  databaseURL: 'https://YOUR_PROJECT-default-rtdb.asia-southeast1.firebasedatabase.app',
-  projectId: 'YOUR_PROJECT',
-  appId: 'YOUR_APP_ID',
-};
 // Optional: add a TURN server so people behind strict networks can connect.
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
   // { urls: 'turn:YOUR_TURN_HOST:3478', username: 'USER', credential: 'PASS' },
 ];
-const MAX_PEERS = 8;
-/* ======================================================================= */
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const FIREBASE_READY = !FIREBASE_CONFIG.databaseURL.includes('YOUR_PROJECT');
-if (FIREBASE_READY) db = getDatabase(initializeApp(FIREBASE_CONFIG));
+const MAX_PEERS = 8;
 
 const $ = (s) => document.querySelector(s);
-var db; // set above
-let myId = null, myName = '', roomCode = null, myRef = null, inboxRef = null;
+let p2pRoom = null, sendSig = null, sendName = null;
+let myId = selfId, myName = '', roomCode = null;
 const iceServers = ICE_SERVERS;
 let micStream = new MediaStream(), micTrack = null, camTrack = null, screenStream = null;
 let ctx = null, dest = null, micGain = null, musicGain = null, hasMic = false, micOn = true;
 let stageSel = null;
 const peers = new Map();   // id -> peer state
 const tiles = new Map();   // id -> tile element
+const pending = new Map(); // signals that arrive before onPeerJoin
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2600); }
 const sig = (to, data) => {
-  if (!roomCode || !peers.has(to)) return;
-  push(ref(db, `rooms/${roomCode}/signals/${to}`), { from: myId, data: JSON.stringify(data) });
+  if (!roomCode || !sendSig || !peers.has(to)) return;
+  sendSig(data, to);
 };
 
 /* ---------- lobby ---------- */
@@ -252,20 +242,15 @@ $('#codeIn').addEventListener('keydown', (e) => e.key === 'Enter' && enter('join
 
 async function enter(mode) {
   const err = $('#err'); err.textContent = '';
-  if (!FIREBASE_READY) { err.textContent = 'Add your Firebase config at the top of index.html first.'; return; }
   myName = $('#nameIn').value.trim() || 'Guest';
   let code = $('#codeIn').value.trim().toUpperCase();
   if (mode === 'join' && code.length < 6) { err.textContent = 'Enter the 6-character room code.'; return; }
   localStorage.setItem('fr-name', myName);
   $('#createBtn').disabled = $('#joinBtn').disabled = true;
+
   try {
     if (mode === 'create') {
-      do { code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join(''); }
-      while ((await get(ref(db, `rooms/${code}/peers`))).exists());
-    } else {
-      const snap = await get(ref(db, `rooms/${code}/peers`));
-      if (!snap.exists()) throw new Error('Room not found. Check the code and try again.');
-      if (snap.size >= MAX_PEERS) throw new Error(`Room is full (${MAX_PEERS} people max).`);
+      code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
     }
     let micMedia = null;
     try {
@@ -273,62 +258,60 @@ async function enter(mode) {
     } catch { toast('Microphone unavailable. You can still watch, share and play music.'); }
     hasMic = !!micMedia;
     initAudio(micMedia);
-    await joinRoom(code);
+    startRoom(code);
   } catch (e) {
-    err.textContent = e.message || 'Could not connect. Check your Firebase config.';
+    err.textContent = e.message || 'Could not enter room.';
     $('#createBtn').disabled = $('#joinBtn').disabled = false;
   }
 }
 
-const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join('');
-const pending = new Map(); // signals that arrive before we know the peer
-
-async function joinRoom(code) {
-  roomCode = code; myId = randomId();
-  const peersRef = ref(db, `rooms/${code}/peers`);
-  myRef = ref(db, `rooms/${code}/peers/${myId}`);
-  inboxRef = ref(db, `rooms/${code}/signals/${myId}`);
-  const initial = new Set(Object.keys((await get(peersRef)).val() || {}));
-
-  await set(myRef, { name: myName, t: Date.now() });
-  onDisconnect(myRef).remove();
-  onDisconnect(inboxRef).remove();
-
+function startRoom(code) {
+  roomCode = code;
   $('#lobby').hidden = true; $('#room').hidden = false;
   $('#codeShow').textContent = roomCode;
   history.replaceState(null, '', `?r=${roomCode}`);
   updateButtons(); renderAll();
 
-  onChildAdded(inboxRef, (snap) => {
-    const m = snap.val(); remove(snap.ref);
-    if (!m) return;
-    let data; try { data = JSON.parse(m.data); } catch { return; }
-    if (peers.has(m.from)) onSignal(m.from, data);
-    else { if (!pending.has(m.from)) pending.set(m.from, []); pending.get(m.from).push(data); }
-  });
-  onChildAdded(peersRef, (snap) => {
-    const id = snap.key; if (id === myId) return;
-    const name = (snap.val() && snap.val().name) || 'Guest';
+  p2pRoom = joinP2PRoom({ appId: 'frameroom-vercel-v1' }, roomCode);
+  let getSig, getName;
+  [sendSig, getSig] = p2pRoom.makeAction('sig');
+  [sendName, getName] = p2pRoom.makeAction('name');
+
+  p2pRoom.onPeerJoin((id) => {
+    if (peers.size >= MAX_PEERS - 1) return;
+    sendName({ name: myName }, id);
     if (peers.has(id)) closePeer(id);
-    createPeer(id, name);
+    createPeer(id, 'Guest');
     if (screenStream) sig(id, { meta: { screen: screenStream.id } });
-    (pending.get(id) || []).forEach((d) => onSignal(id, d)); pending.delete(id);
-    if (!initial.has(id)) toast(`${name} joined`);
-  });
-  onChildRemoved(peersRef, (snap) => {
-    const p = peers.get(snap.key); if (!p) return;
-    toast(`${p.name} left`); closePeer(snap.key); pending.delete(snap.key);
+    (pending.get(id) || []).forEach((d) => onSignal(id, d));
+    pending.delete(id);
   });
 
-  // If the connection to Firebase drops and comes back, announce ourselves again and rebuild the calls.
-  let first = true;
-  onValue(ref(db, '.info/connected'), async (snap) => {
-    if (!snap.val()) return;
-    if (first) { first = false; return; }
-    await set(myRef, { name: myName, t: Date.now() });
-    onDisconnect(myRef).remove(); onDisconnect(inboxRef).remove();
-    [...peers.values()].forEach((p) => { const { id, name } = p; closePeer(id); createPeer(id, name); if (screenStream) sig(id, { meta: { screen: screenStream.id } }); });
-    toast('Reconnected');
+  getName((payload, id) => {
+    const p = peers.get(id);
+    if (!p) return;
+    p.name = (payload && payload.name) || 'Guest';
+    if (!p.announced) {
+      p.announced = true;
+      toast(`${p.name} joined`);
+    }
+    renderAll();
+  });
+
+  p2pRoom.onPeerLeave((id) => {
+    const p = peers.get(id);
+    if (!p) return;
+    toast(`${p.name} left`);
+    closePeer(id);
+    pending.delete(id);
+  });
+
+  getSig((data, id) => {
+    if (peers.has(id)) onSignal(id, data);
+    else {
+      if (!pending.has(id)) pending.set(id, []);
+      pending.get(id).push(data);
+    }
   });
 }
 
@@ -341,7 +324,7 @@ function onSignal(from, data) {
 /* ---------- WebRTC (perfect negotiation) ---------- */
 function createPeer(id, name) {
   const pc = new RTCPeerConnection({ iceServers });
-  const p = { id, name, pc, polite: myId < id, making: false, ignore: false, streams: new Map(), screenId: null, screenSenders: [], camSender: null, prevBytes: 0, chain: Promise.resolve() };
+  const p = { id, name, announced: false, pc, polite: myId < id, making: false, ignore: false, streams: new Map(), screenId: null, screenSenders: [], camSender: null, prevBytes: 0, chain: Promise.resolve() };
   peers.set(id, p);
 
   pc.onicecandidate = (e) => e.candidate && sig(id, { candidate: e.candidate });
@@ -432,8 +415,6 @@ async function applyScreenParams() {
 
 async function startScreen() {
   const fps = +$('#fps').value, h = +$('#res').value;
-  const video = { frameRate: { ideal: fps, max: fps } };
-  if (h) { video.height = { ideal: h }; video.width = { ideal: Math.round(h * 16 / 9) }; }
   try {
     screenStream = await getSource(fps, h);
   } catch (e) { screenStream = null; if (e.name !== 'NotAllowedError') toast('Could not start screen share'); return; }
@@ -760,8 +741,12 @@ $('#copyCode').onclick = () => navigator.clipboard.writeText(roomCode).then(() =
 $('#copyLink').onclick = () => navigator.clipboard.writeText(`${location.origin}/?r=${roomCode}`).then(() => toast('Invite link copied'));
 $('#fsBtn').onclick = () => $('#stage').requestFullscreen && $('#stage').requestFullscreen();
 $('#stageVideo').ondblclick = () => $('#fsBtn').click();
-$('#leaveBtn').onclick = async () => { stopScreen(); try { await remove(myRef); await remove(inboxRef); } catch {} location.href = location.pathname; };
-addEventListener('beforeunload', () => { try { remove(myRef); remove(inboxRef); } catch {} });
+$('#leaveBtn').onclick = () => {
+  stopScreen();
+  if (p2pRoom) p2pRoom.leave();
+  location.href = location.pathname;
+};
+addEventListener('beforeunload', () => { if (p2pRoom) p2pRoom.leave(); });
 </script>
 </body>
 </html>
