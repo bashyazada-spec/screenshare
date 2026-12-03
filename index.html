@@ -33,6 +33,7 @@ label.f{display:block;color:var(--dim);font-size:13px;margin-bottom:6px}
 .row{display:flex;gap:10px;margin-top:14px}
 .btn{border:1px solid var(--line);background:var(--panel);border-radius:var(--r);padding:12px 18px;font-weight:600}
 .btn:hover{border-color:var(--dim)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
 .btn.main{background:var(--lamp);color:var(--lamp-ink);border-color:var(--lamp)}
 .btn.main:hover{filter:brightness(1.07)}
 .or{display:flex;align-items:center;gap:12px;color:var(--dim);margin:22px 0 4px;font-size:13px}
@@ -203,9 +204,8 @@ input[type=range]{accent-color:var(--lamp)}
 
 <div id="toast" role="status"></div>
 
-<script type="module">
-import { joinRoom as joinP2PRoom, selfId } from 'https://esm.sh/trystero/nostr';
-
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
 // Optional: add a TURN server so people behind strict networks can connect.
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -216,21 +216,35 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_PEERS = 8;
 
 const $ = (s) => document.querySelector(s);
-let p2pRoom = null, sendSig = null, sendName = null;
-let myId = selfId, myName = '', roomCode = null;
+let sigPeer = null, isHost = false, hostConn = null;
+const clients = new Map(); // host only: peerId -> { id, name, conn }
+
+let myId = null, myName = '', roomCode = null;
 const iceServers = ICE_SERVERS;
 let micStream = new MediaStream(), micTrack = null, camTrack = null, screenStream = null;
 let ctx = null, dest = null, micGain = null, musicGain = null, hasMic = false, micOn = true;
 let stageSel = null;
 const peers = new Map();   // id -> peer state
 const tiles = new Map();   // id -> tile element
-const pending = new Map(); // signals that arrive before onPeerJoin
+const pending = new Map(); // signals that arrive before peer is created
 
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2600); }
-const sig = (to, data) => {
-  if (!roomCode || !sendSig || !peers.has(to)) return;
-  sendSig(data, to);
-};
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.h);
+  toast.h = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+function sig(to, data) {
+  if (!roomCode || !peers.has(to)) return;
+  if (isHost) {
+    const c = clients.get(to);
+    if (c && c.conn.open) c.conn.send({ type: 'signal', from: myId, data });
+  } else if (hostConn && hostConn.open) {
+    hostConn.send({ type: 'signal', to, data });
+  }
+}
 
 /* ---------- lobby ---------- */
 $('#nameIn').value = localStorage.getItem('fr-name') || '';
@@ -240,78 +254,256 @@ $('#createBtn').onclick = () => enter('create');
 $('#joinBtn').onclick = () => enter('join');
 $('#codeIn').addEventListener('keydown', (e) => e.key === 'Enter' && enter('join'));
 
+if (location.protocol === 'file:') {
+  $('#err').textContent = 'Open this page on Vercel (https://) or http://localhost — browsers block calls on file:// URLs.';
+}
+
 async function enter(mode) {
-  const err = $('#err'); err.textContent = '';
+  const err = $('#err');
+  err.textContent = '';
+
+  if (typeof Peer === 'undefined') {
+    err.textContent = 'PeerJS failed to load from CDN. Check your internet connection or ad-blocker and refresh.';
+    return;
+  }
+
   myName = $('#nameIn').value.trim() || 'Guest';
-  let code = $('#codeIn').value.trim().toUpperCase();
-  if (mode === 'join' && code.length < 6) { err.textContent = 'Enter the 6-character room code.'; return; }
+  const code = $('#codeIn').value.trim().toUpperCase();
+  if (mode === 'join' && code.length < 6) {
+    err.textContent = 'Enter the 6-character room code.';
+    return;
+  }
+
   localStorage.setItem('fr-name', myName);
   $('#createBtn').disabled = $('#joinBtn').disabled = true;
 
   try {
-    if (mode === 'create') {
-      code = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
-    }
     let micMedia = null;
-    try {
-      micMedia = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch { toast('Microphone unavailable. You can still watch, share and play music.'); }
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        micMedia = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch {
+        toast('Microphone unavailable. You can still watch, share and play music.');
+      }
+    }
     hasMic = !!micMedia;
     initAudio(micMedia);
-    startRoom(code);
+
+    if (mode === 'create') {
+      await hostRoom();
+    } else {
+      await joinRoom(code);
+    }
   } catch (e) {
-    err.textContent = e.message || 'Could not enter room.';
+    err.textContent = e.message || 'Could not connect.';
     $('#createBtn').disabled = $('#joinBtn').disabled = false;
   }
 }
 
-function startRoom(code) {
+function makeCode() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+}
+
+function showRoomUI(code) {
   roomCode = code;
-  $('#lobby').hidden = true; $('#room').hidden = false;
+  $('#lobby').hidden = true;
+  $('#room').hidden = false;
   $('#codeShow').textContent = roomCode;
-  history.replaceState(null, '', `?r=${roomCode}`);
-  updateButtons(); renderAll();
+  history.replaceState(null, '', '?r=' + roomCode);
+  updateButtons();
+  renderAll();
+}
 
-  p2pRoom = joinP2PRoom({ appId: 'frameroom-vercel-v1' }, roomCode);
-  let getSig, getName;
-  [sendSig, getSig] = p2pRoom.makeAction('sig');
-  [sendName, getName] = p2pRoom.makeAction('name');
+function hostRoom() {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const attempt = (tries) => {
+      const code = makeCode();
+      const hostId = `frameroom-${code}-host`;
+      const p = new Peer(hostId, { debug: 1 });
 
-  p2pRoom.onPeerJoin((id) => {
-    if (peers.size >= MAX_PEERS - 1) return;
-    sendName({ name: myName }, id);
-    if (peers.has(id)) closePeer(id);
-    createPeer(id, 'Guest');
-    if (screenStream) sig(id, { meta: { screen: screenStream.id } });
-    (pending.get(id) || []).forEach((d) => onSignal(id, d));
-    pending.delete(id);
+      p.on('open', (id) => {
+        if (settled) return;
+        settled = true;
+        sigPeer = p;
+        isHost = true;
+        myId = id;
+        showRoomUI(code);
+        bindHostEvents();
+        resolve();
+      });
+
+      p.on('error', (err) => {
+        if (err.type === 'unavailable-id' && tries < 5) {
+          p.destroy();
+          return attempt(tries + 1);
+        }
+        if (!settled) {
+          settled = true;
+          p.destroy();
+          reject(new Error('Could not reach signaling server (' + err.type + ').'));
+        } else {
+          toast('Signaling warning: ' + err.type);
+        }
+      });
+    };
+    attempt(0);
   });
+}
 
-  getName((payload, id) => {
-    const p = peers.get(id);
-    if (!p) return;
-    p.name = (payload && payload.name) || 'Guest';
-    if (!p.announced) {
-      p.announced = true;
-      toast(`${p.name} joined`);
-    }
-    renderAll();
+function bindHostEvents() {
+  sigPeer.on('connection', (conn) => {
+    conn.on('data', (msg) => {
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'hello') {
+        if (clients.size + 1 >= MAX_PEERS) {
+          conn.send({ type: 'full' });
+          setTimeout(() => conn.close(), 200);
+          return;
+        }
+        const guestName = String(msg.name || 'Guest').trim().slice(0, 24) || 'Guest';
+        const peerList = [
+          { id: myId, name: myName },
+          ...Array.from(clients.values()).map((c) => ({ id: c.id, name: c.name }))
+        ];
+
+        conn.send({ type: 'welcome', peers: peerList });
+
+        for (const c of clients.values()) {
+          if (c.conn.open) c.conn.send({ type: 'peer-joined', id: conn.peer, name: guestName });
+        }
+
+        clients.set(conn.peer, { id: conn.peer, name: guestName, conn });
+        createPeer(conn.peer, guestName);
+        if (screenStream) sig(conn.peer, { meta: { screen: screenStream.id } });
+        (pending.get(conn.peer) || []).forEach((d) => onSignal(conn.peer, d));
+        pending.delete(conn.peer);
+        toast(`${guestName} joined`);
+      }
+
+      else if (msg.type === 'signal') {
+        if (msg.to === myId) {
+          if (peers.has(conn.peer)) onSignal(conn.peer, msg.data);
+          else {
+            if (!pending.has(conn.peer)) pending.set(conn.peer, []);
+            pending.get(conn.peer).push(msg.data);
+          }
+        } else {
+          const target = clients.get(msg.to);
+          if (target && target.conn.open) {
+            target.conn.send({ type: 'signal', from: conn.peer, data: msg.data });
+          }
+        }
+      }
+    });
+
+    conn.on('close', () => {
+      const c = clients.get(conn.peer);
+      if (!c) return;
+      clients.delete(conn.peer);
+      for (const other of clients.values()) {
+        if (other.conn.open) other.conn.send({ type: 'peer-left', id: conn.peer });
+      }
+      toast(`${c.name} left`);
+      closePeer(conn.peer);
+      pending.delete(conn.peer);
+    });
   });
+}
 
-  p2pRoom.onPeerLeave((id) => {
-    const p = peers.get(id);
-    if (!p) return;
-    toast(`${p.name} left`);
-    closePeer(id);
-    pending.delete(id);
-  });
+function joinRoom(code) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const p = new Peer({ debug: 1 });
+    const hostId = `frameroom-${code}-host`;
 
-  getSig((data, id) => {
-    if (peers.has(id)) onSignal(id, data);
-    else {
-      if (!pending.has(id)) pending.set(id, []);
-      pending.get(id).push(data);
-    }
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        p.destroy();
+        reject(new Error('Room timed out. Check the code and make sure the host is still in the room.'));
+      }
+    }, 10000);
+
+    p.on('open', (id) => {
+      sigPeer = p;
+      isHost = false;
+      myId = id;
+      hostConn = p.connect(hostId, { reliable: true, serialization: 'json' });
+
+      hostConn.on('open', () => {
+        hostConn.send({ type: 'hello', name: myName });
+      });
+
+      hostConn.on('data', (msg) => {
+        if (!msg || typeof msg !== 'object') return;
+
+        if (msg.type === 'full') {
+          if (!settled) {
+            settled = true; clearTimeout(timer); p.destroy();
+            reject(new Error(`Room is full (${MAX_PEERS} people max).`));
+          }
+          return;
+        }
+
+        if (msg.type === 'welcome') {
+          if (!settled) {
+            settled = true; clearTimeout(timer);
+            showRoomUI(code);
+            msg.peers.forEach((peerInfo) => createPeer(peerInfo.id, peerInfo.name));
+            resolve();
+          }
+          return;
+        }
+
+        if (msg.type === 'peer-joined') {
+          if (peers.has(msg.id)) closePeer(msg.id);
+          createPeer(msg.id, msg.name);
+          if (screenStream) sig(msg.id, { meta: { screen: screenStream.id } });
+          (pending.get(msg.id) || []).forEach((d) => onSignal(msg.id, d));
+          pending.delete(msg.id);
+          toast(`${msg.name} joined`);
+          return;
+        }
+
+        if (msg.type === 'peer-left') {
+          const peer = peers.get(msg.id);
+          if (!peer) return;
+          toast(`${peer.name} left`);
+          closePeer(msg.id);
+          pending.delete(msg.id);
+          return;
+        }
+
+        if (msg.type === 'signal') {
+          if (peers.has(msg.from)) onSignal(msg.from, msg.data);
+          else {
+            if (!pending.has(msg.from)) pending.set(msg.from, []);
+            pending.get(msg.from).push(msg.data);
+          }
+        }
+      });
+
+      hostConn.on('close', () => {
+        if (roomCode) toast('Host left the room');
+      });
+    });
+
+    p.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        p.destroy();
+        if (err.type === 'peer-unavailable') {
+          reject(new Error('Room not found. Check the code and try again.'));
+        } else {
+          reject(new Error('Could not connect (' + err.type + ').'));
+        }
+      }
+    });
   });
 }
 
@@ -324,10 +516,12 @@ function onSignal(from, data) {
 /* ---------- WebRTC (perfect negotiation) ---------- */
 function createPeer(id, name) {
   const pc = new RTCPeerConnection({ iceServers });
-  const p = { id, name, announced: false, pc, polite: myId < id, making: false, ignore: false, streams: new Map(), screenId: null, screenSenders: [], camSender: null, prevBytes: 0, chain: Promise.resolve() };
+  const p = { id, name, pc, polite: myId < id, making: false, ignore: false, streams: new Map(), screenId: null, screenSenders: [], camSender: null, prevBytes: 0, chain: Promise.resolve() };
   peers.set(id, p);
 
-  pc.onicecandidate = (e) => e.candidate && sig(id, { candidate: e.candidate });
+  pc.onicecandidate = (e) => {
+    if (e.candidate) sig(id, { candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate });
+  };
   pc.onnegotiationneeded = async () => {
     try { p.making = true; await setLocal(p); }
     catch (e) { console.error(e); } finally { p.making = false; }
@@ -414,6 +608,10 @@ async function applyScreenParams() {
 }
 
 async function startScreen() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    toast('Screen sharing is not supported in this browser.');
+    return;
+  }
   const fps = +$('#fps').value, h = +$('#res').value;
   try {
     screenStream = await getSource(fps, h);
@@ -590,7 +788,7 @@ async function setLocal(p) {
   const d = pc.signalingState === 'have-remote-offer' ? await pc.createAnswer() : await pc.createOffer();
   d.sdp = tuneSdp(d.sdp);
   await pc.setLocalDescription(d);
-  sig(p.id, { description: pc.localDescription });
+  sig(p.id, { description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } });
 }
 
 async function applyAudioParams() {
@@ -652,8 +850,8 @@ function musInit() {
   mus.vol = ctx.createGain();
   mus.vol.gain.value = +$('#musVol').value;
   src.connect(mus.vol);
-  mus.vol.connect(ctx.destination);   // you hear it
-  mus.vol.connect(musicGain);         // the room hears it (when sharing is on)
+  mus.vol.connect(ctx.destination);
+  mus.vol.connect(musicGain);
   musicGain.gain.value = $('#musShare').checked ? 1 : 0;
   mus.ready = true;
 }
@@ -743,10 +941,10 @@ $('#fsBtn').onclick = () => $('#stage').requestFullscreen && $('#stage').request
 $('#stageVideo').ondblclick = () => $('#fsBtn').click();
 $('#leaveBtn').onclick = () => {
   stopScreen();
-  if (p2pRoom) p2pRoom.leave();
+  if (sigPeer) sigPeer.destroy();
   location.href = location.pathname;
 };
-addEventListener('beforeunload', () => { if (p2pRoom) p2pRoom.leave(); });
+addEventListener('beforeunload', () => { if (sigPeer) sigPeer.destroy(); });
 </script>
 </body>
 </html>
