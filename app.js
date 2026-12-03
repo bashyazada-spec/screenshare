@@ -34,16 +34,17 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
 /* ---------- APP STATE ---------- */
-let me = null;          // { uid, name, email, role, status, settings }
+let me = null;
 let isAdmin = false;
 let currentServerId = null;
-let currentView = { type: 'text', channelId: null }; // 'text' | 'notes' | 'links' | 'bots'
-let activeCall = null;  // { serverId, channelId }
-let lastCall = null;    // used for Rejoin / Auto-reconnect
-let isOffline = false;
+let currentView = { type: 'text', channelId: null };
+let stageFocused = false;
+let sideChatOpen = false;
+let activeCall = null;
+let lastCall = null;
 
-const servers = new Map();       // serverId -> { meta, members, channels, unsubs }
-const voiceOccupancy = new Map();// channelId -> Map<uid, peerObj>
+const servers = new Map();
+const voiceOccupancy = new Map();
 const voiceUnsubs = [];
 let viewUnsubs = [];
 let watchUnsub = null;
@@ -60,19 +61,20 @@ const tiles = new Map();
 const pendingSignals = new Map();
 let statsTimer = null;
 
-// JockieBot local audio engine
+// JockieBot state (supports YouTube, Spotify embeds, local files, direct MP3/stream URLs)
 const jockie = {
   el: new Audio(),
   queue: [],
   idx: -1,
   ready: false,
   gain: null,
-  active: false
+  active: false,
+  currentKind: null
 };
 jockie.el.crossOrigin = 'anonymous';
 jockie.el.preload = 'auto';
 
-/* ---------- HELPERS & LIGHTWEIGHT NOTIF CHIMES ---------- */
+/* ---------- HELPERS & LIGHTWEIGHT CHIMES ---------- */
 function toast(msg) {
   const t = $('#toast');
   t.textContent = msg;
@@ -83,12 +85,6 @@ function toast(msg) {
 
 function makeCode(len = 6) {
   return Array.from(crypto.getRandomValues(new Uint8Array(len)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
-}
-
-function fmtTime(sec) {
-  if (!isFinite(sec)) return '0:00';
-  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 let chimeCtx = null;
@@ -122,7 +118,7 @@ function playNotif(kind) {
   } catch {}
 }
 
-/* ---------- AUTHENTICATION (ADMIN-PROVISIONED ONLY) ---------- */
+/* ---------- AUTHENTICATION ---------- */
 $('#loginForm').onsubmit = async (e) => {
   e.preventDefault();
   const errEl = $('#authErr');
@@ -195,17 +191,12 @@ $('#adminCreateUserForm').onsubmit = async (e) => {
   try {
     if (!adminWorkerApp) adminWorkerApp = initializeApp(FIREBASE_CONFIG, 'AdminWorker');
     const workerAuth = getAuth(adminWorkerApp);
-    const cred = await createUserWithEmailAndPassword(
-      workerAuth,
-      $('#admEmail').value.trim(),
-      $('#admPass').value
-    );
+    const cred = await createUserWithEmailAndPassword(workerAuth, $('#admEmail').value.trim(), $('#admPass').value);
     const newUid = cred.user.uid;
-    const role = $('#admRole').value;
     await set(ref(db, `users/${newUid}`), {
       name: $('#admName').value.trim(),
       email: $('#admEmail').value.trim(),
-      role,
+      role: $('#admRole').value,
       status: 'online',
       disabled: false,
       createdAt: Date.now()
@@ -222,12 +213,11 @@ function watchAdminUsers() {
   onValue(ref(db, 'users'), (snap) => {
     const list = $('#adminUsersList');
     list.innerHTML = '';
-    const data = snap.val() || {};
-    Object.entries(data).forEach(([uid, u]) => {
+    Object.entries(snap.val() || {}).forEach(([uid, u]) => {
       const row = document.createElement('div');
       row.className = 'item-row';
       const info = document.createElement('div');
-      info.innerHTML = `<strong></strong><div class="note"></div>`;
+      info.innerHTML = '<strong></strong><div class="note"></div>';
       info.querySelector('strong').textContent = `${u.name} (${u.role})`;
       info.querySelector('.note').textContent = `${u.email || uid}${u.disabled ? ' · DISABLED' : ''}`;
       row.append(info);
@@ -269,15 +259,9 @@ function loadUserSettingsToUI() {
 
 function syncQualityLock() {
   const isAuto = $('#qualityPreset').value === 'auto';
-  ['#fps', '#res', '#bitrate', '#codec', '#degrade', '#smoothing'].forEach((id) => {
-    $(id).disabled = isAuto;
-  });
+  ['#fps', '#res', '#bitrate', '#codec', '#degrade', '#smoothing'].forEach((id) => ($(id).disabled = isAuto));
 }
-$('#qualityPreset').onchange = () => {
-  syncQualityLock();
-  applyAutoQualityPreset();
-  applyScreenParams();
-};
+$('#qualityPreset').onchange = () => { syncQualityLock(); applyAutoQualityPreset(); applyScreenParams(); };
 
 async function populateMicDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -294,10 +278,7 @@ async function populateMicDevices() {
   if (prev) sel.value = prev;
 }
 
-$('#openUserSettingsBtn').onclick = () => {
-  populateMicDevices();
-  $('#userSettingsModal').showModal();
-};
+$('#openUserSettingsBtn').onclick = () => { populateMicDevices(); $('#userSettingsModal').showModal(); };
 $('#callSetBtn').onclick = () => {
   populateMicDevices();
   $$('.tabs-nav button').forEach((b) => b.classList.toggle('active', b.dataset.setTab === 'streamPane'));
@@ -331,9 +312,7 @@ $('#saveProfileBtn').onclick = async () => {
   };
   await update(ref(db, `users/${me.uid}`), { name, status, settings });
   me.name = name; me.status = status; me.settings = settings;
-  if (currentServerId) {
-    update(ref(db, `servers/${currentServerId}/members/${me.uid}`), { name });
-  }
+  if (currentServerId) update(ref(db, `servers/${currentServerId}/members/${me.uid}`), { name });
   loadUserSettingsToUI();
   toast('Settings saved');
 };
@@ -360,24 +339,11 @@ function startServersSubscription() {
   onValue(ref(db, `userServers/${me.uid}`), async (snap) => {
     const map = snap.val() || {};
     const ids = Object.keys(map);
-
-    if (ids.length === 0) {
-      await createServerInternal('Home Server');
-      return;
-    }
-
-    ids.forEach((id) => {
-      if (!servers.has(id)) subscribeServer(id);
-    });
-    for (const id of servers.keys()) {
-      if (!map[id]) unsubscribeServer(id);
-    }
-
-    if (!currentServerId || !map[currentServerId]) {
-      selectServer(ids[0]);
-    } else {
-      renderServerRail();
-    }
+    if (ids.length === 0) { await createServerInternal('Home Server'); return; }
+    ids.forEach((id) => { if (!servers.has(id)) subscribeServer(id); });
+    for (const id of servers.keys()) { if (!map[id]) unsubscribeServer(id); }
+    if (!currentServerId || !map[currentServerId]) selectServer(ids[0]);
+    else renderServerRail();
   });
 }
 
@@ -415,18 +381,17 @@ function unsubscribeServer(serverId) {
 }
 
 async function createServerInternal(name) {
-  const srvRef = push(ref(db, 'servers'));
-  const sid = srvRef.key;
+  const sid = push(ref(db, 'servers')).key;
   const inviteCode = makeCode(6);
-  const chanTextId = push(ref(db, `servers/${sid}/channels`)).key;
-  const chanVoiceId = push(ref(db, `servers/${sid}/channels`)).key;
-  const chanWatchId = push(ref(db, `servers/${sid}/channels`)).key;
+  const tId = push(ref(db, `servers/${sid}/channels`)).key;
+  const v1 = push(ref(db, `servers/${sid}/channels`)).key;
+  const v2 = push(ref(db, `servers/${sid}/channels`)).key;
 
   await set(ref(db, `servers/${sid}/meta`), { name, owner: me.uid, inviteCode, createdAt: Date.now() });
   await set(ref(db, `servers/${sid}/members/${me.uid}`), { name: me.name, role: 'owner', joinedAt: Date.now() });
-  await set(ref(db, `servers/${sid}/channels/${chanTextId}`), { name: 'general', type: 'text', createdAt: Date.now() });
-  await set(ref(db, `servers/${sid}/channels/${chanVoiceId}`), { name: 'Lounge', type: 'voice', createdAt: Date.now() + 1 });
-  await set(ref(db, `servers/${sid}/channels/${chanWatchId}`), { name: 'Watch Party', type: 'voice', createdAt: Date.now() + 2 });
+  await set(ref(db, `servers/${sid}/channels/${tId}`), { name: 'general', type: 'text', createdAt: Date.now() });
+  await set(ref(db, `servers/${sid}/channels/${v1}`), { name: 'Lounge', type: 'voice', createdAt: Date.now() + 1 });
+  await set(ref(db, `servers/${sid}/channels/${v2}`), { name: 'Watch Party', type: 'voice', createdAt: Date.now() + 2 });
   await set(ref(db, `invites/${inviteCode}`), sid);
   await set(ref(db, `userServers/${me.uid}/${sid}`), true);
   return sid;
@@ -434,9 +399,7 @@ async function createServerInternal(name) {
 
 $('#createServerBtn').onclick = async () => {
   const name = prompt('Server name:');
-  if (!name || !name.trim()) return;
-  const sid = await createServerInternal(name.trim().slice(0, 40));
-  selectServer(sid);
+  if (name && name.trim()) selectServer(await createServerInternal(name.trim().slice(0, 40)));
 };
 
 $('#joinServerBtn').onclick = async () => {
@@ -502,7 +465,7 @@ function renderChannelSidebar() {
   entries.forEach(([cid, ch]) => {
     if (ch.type === 'text') {
       const b = document.createElement('button');
-      b.className = 'chan-item' + (currentView.type === 'text' && currentView.channelId === cid ? ' active' : '');
+      b.className = 'chan-item' + (!stageFocused && currentView.type === 'text' && currentView.channelId === cid ? ' active' : '');
       b.textContent = `# ${ch.name}`;
       b.onclick = () => { openTextChannel(cid); setMobileTab('main'); };
       textEl.append(b);
@@ -511,7 +474,11 @@ function renderChannelSidebar() {
       const isHere = activeCall && activeCall.serverId === currentServerId && activeCall.channelId === cid;
       b.className = 'chan-item' + (isHere ? ' active' : '');
       b.textContent = `🔊 ${ch.name}`;
-      b.onclick = () => { joinVoice(currentServerId, cid); setMobileTab('call'); };
+      b.onclick = () => {
+        if (isHere) setStageFocus(true);
+        else joinVoice(currentServerId, cid);
+        setMobileTab('call');
+      };
       voiceEl.append(b);
 
       const occ = voiceOccupancy.get(cid);
@@ -521,7 +488,7 @@ function renderChannelSidebar() {
         occ.forEach((u) => {
           const row = document.createElement('div');
           row.className = 'voice-occ' + (u.isBot ? ' bot' : '');
-          row.innerHTML = `<span class="dot"></span><span></span>`;
+          row.innerHTML = '<span class="dot"></span><span></span>';
           row.querySelector('span:last-child').textContent = u.name + (u.sharing ? ' (Live)' : '');
           list.append(row);
         });
@@ -536,23 +503,69 @@ $('#addVoiceChanBtn').onclick = () => createChannelPrompt('voice');
 async function createChannelPrompt(type) {
   const name = prompt(`New ${type} channel name:`);
   if (!name || !name.trim()) return;
-  await push(ref(db, `servers/${currentServerId}/channels`), {
-    name: name.trim().slice(0, 32), type, createdAt: Date.now()
-  });
+  await push(ref(db, `servers/${currentServerId}/channels`), { name: name.trim().slice(0, 32), type, createdAt: Date.now() });
 }
 
-/* ---------- VIEW SWITCHING (CHAT / NOTES / LINKS / BOTS) ---------- */
+/* ---------- WORKSPACE LAYOUT & STAGE FOCUS ---------- */
+function applyWorkspaceLayout() {
+  const body = $('#workspaceBody');
+  const mainCol = $('#mainColumn');
+  const callSec = $('#callSection');
+  const chatView = $('#chatView');
+
+  if (stageFocused && activeCall) {
+    callSec.classList.add('full-stage');
+    callSec.classList.remove('mini-bar');
+    body.style.flexDirection = 'row';
+    mainCol.style.flex = '1';
+    ['notesView', 'linksView', 'botsView'].forEach((id) => ($(`#${id}`).hidden = true));
+    $('#toggleSideChatBtn').hidden = false;
+    $('#toggleSideChatBtn').textContent = sideChatOpen ? 'Hide chat' : 'Show chat';
+    chatView.hidden = !sideChatOpen;
+    chatView.classList.toggle('side-drawer', sideChatOpen);
+    const chName = servers.get(activeCall.serverId)?.channels?.[activeCall.channelId]?.name || 'Voice Stage';
+    $('#viewTitle').textContent = `🔊 ${chName}`;
+  } else {
+    callSec.classList.remove('full-stage');
+    callSec.classList.add('mini-bar');
+    $('#toggleSideChatBtn').hidden = true;
+    chatView.classList.remove('side-drawer');
+
+    if (currentView.type === 'text') {
+      body.style.flexDirection = 'column';
+      mainCol.style.flex = 'none';
+      ['notesView', 'linksView', 'botsView'].forEach((id) => ($(`#${id}`).hidden = true));
+      chatView.hidden = false;
+    } else {
+      body.style.flexDirection = 'row';
+      mainCol.style.flex = '1';
+      chatView.hidden = true;
+    }
+  }
+  renderChannelSidebar();
+}
+
+function setStageFocus(focus) {
+  stageFocused = !!focus && !!activeCall;
+  applyWorkspaceLayout();
+}
+
+$('#miniExpandBtn').onclick = () => { setStageFocus(true); setMobileTab('call'); };
+$('#toggleSideChatBtn').onclick = () => { sideChatOpen = !sideChatOpen; applyWorkspaceLayout(); };
+
 function clearViewListeners() {
   viewUnsubs.forEach((u) => u());
   viewUnsubs = [];
 }
 
 function showMainPane(paneId, titleText) {
-  ['chatView', 'notesView', 'linksView', 'botsView'].forEach((id) => ($(`#${id}`).hidden = id !== paneId));
+  stageFocused = false;
+  ['notesView', 'linksView', 'botsView'].forEach((id) => ($(`#${id}`).hidden = id !== paneId));
   $('#viewTitle').textContent = titleText;
   $('#navNotesBtn').classList.toggle('active', paneId === 'notesView');
   $('#navLinksBtn').classList.toggle('active', paneId === 'linksView');
   $('#navBotsBtn').classList.toggle('active', paneId === 'botsView');
+  applyWorkspaceLayout();
 }
 
 function openTextChannel(channelId) {
@@ -560,7 +573,6 @@ function openTextChannel(channelId) {
   const srv = servers.get(currentServerId);
   const ch = srv?.channels?.[channelId];
   currentView = { type: 'text', channelId };
-  renderChannelSidebar();
   showMainPane('chatView', `# ${ch ? ch.name : 'general'}`);
 
   const list = $('#msgList');
@@ -571,12 +583,7 @@ function openTextChannel(channelId) {
     if (!m) return;
     const row = document.createElement('div');
     row.className = 'msg';
-    row.innerHTML = `
-      <div class="av-sm"></div>
-      <div class="msg-body">
-        <div class="msg-meta"><strong></strong><time></time></div>
-        <div class="msg-text"></div>
-      </div>`;
+    row.innerHTML = `<div class="av-sm"></div><div class="msg-body"><div class="msg-meta"><strong></strong><time></time></div><div class="msg-text"></div></div>`;
     row.querySelector('.av-sm').textContent = (m.name || '?')[0].toUpperCase();
     const meta = row.querySelector('.msg-meta');
     meta.querySelector('strong').textContent = m.name;
@@ -602,26 +609,20 @@ function openTextChannel(channelId) {
 
 $('#chatForm').onsubmit = async (e) => {
   e.preventDefault();
-  if (currentView.type !== 'text' || !currentView.channelId) return;
+  if (!currentView.channelId) return;
   const text = $('#chatInput').value.trim();
   if (!text) return;
   $('#chatInput').value = '';
-
-  const msgRef = ref(db, `servers/${currentServerId}/messages/${currentView.channelId}`);
-  await push(msgRef, { uid: me.uid, name: me.name, text, ts: Date.now() });
-
+  await push(ref(db, `servers/${currentServerId}/messages/${currentView.channelId}`), {
+    uid: me.uid, name: me.name, text, ts: Date.now()
+  });
   if (text.startsWith('!')) handleBotCommand(text, currentView.channelId);
 };
 
-/* ---------- BUILT-IN DISCORD-STYLE SERVER BOTS ---------- */
+/* ---------- BUILT-IN SERVER BOTS ---------- */
 async function postBotMessage(channelId, botName, text, embed = '') {
   await push(ref(db, `servers/${currentServerId}/messages/${channelId}`), {
-    uid: me.uid,
-    name: botName,
-    isBot: true,
-    text,
-    embed: embed || null,
-    ts: Date.now()
+    uid: me.uid, name: botName, isBot: true, text, embed: embed || null, ts: Date.now()
   });
 }
 
@@ -631,48 +632,48 @@ async function handleBotCommand(raw, channelId) {
   const c = (cmd || '').toLowerCase();
 
   if (c === 'help') {
-    await postBotMessage(channelId, 'ModBot', 'Available Server Commands:',
-      '!ping · !poll Question | Opt A | Opt B · !clear (owner/admin)\nJockieBot: !play [url or track#] · !pause · !skip · !queue · !stop');
+    await postBotMessage(channelId, 'ModBot', 'Commands:',
+      '!ping · !poll Question | Opt A | Opt B · !clear\nJockieBot: !play <YouTube/Spotify/MP3 URL> · !pause · !skip · !queue · !stop');
   } else if (c === 'ping') {
-    await postBotMessage(channelId, 'ModBot', 'Pong! Signaling & server chat online.');
+    await postBotMessage(channelId, 'ModBot', 'Pong!');
   } else if (c === 'poll') {
     const parts = arg.split('|').map((s) => s.trim()).filter(Boolean);
     if (parts.length < 2) return postBotMessage(channelId, 'ModBot', 'Usage: !poll Question | Option A | Option B');
     const [q, ...opts] = parts;
     await postBotMessage(channelId, 'ModBot', `Poll: ${q}`, opts.map((o, i) => `${i + 1}. ${o}`).join('\n'));
   } else if (c === 'clear') {
-    const srv = servers.get(currentServerId);
-    if (!canManageServer(srv)) return postBotMessage(channelId, 'ModBot', 'Only server owner or admin can clear chat.');
+    if (!canManageServer(servers.get(currentServerId))) return postBotMessage(channelId, 'ModBot', 'Owner or Admin only.');
     await remove(ref(db, `servers/${currentServerId}/messages/${channelId}`));
     $('#msgList').innerHTML = '';
-    await postBotMessage(channelId, 'ModBot', 'Channel cleared.');
+    await postBotMessage(channelId, 'ModBot', 'Chat cleared.');
   } else if (['play', 'pause', 'skip', 'stop', 'queue'].includes(c)) {
-    if (!activeCall) return postBotMessage(channelId, 'JockieBot', 'Join a voice channel first to use JockieBot!');
+    if (!activeCall) return postBotMessage(channelId, 'JockieBot', 'Join a voice channel first!');
     if (c === 'play') {
       if (arg && /^https?:\/\//i.test(arg)) {
-        queueBotTrack({ title: arg.split('/').pop().split('?')[0] || 'Audio Stream', url: arg });
-        await postBotMessage(channelId, 'JockieBot', `Queued stream: ${arg}`);
+        const track = parseBotUrl(arg);
+        queueBotTrack(track);
+        await postBotMessage(channelId, 'JockieBot', `Queued (${track.kind.toUpperCase()}): ${track.title}`);
       } else if (arg && /^\d+$/.test(arg)) {
         const idx = +arg - 1;
         if (jockie.queue[idx]) { playBotTrack(idx); await postBotMessage(channelId, 'JockieBot', `Playing #${arg}: ${jockie.queue[idx].title}`); }
       } else {
         toggleBotPlay();
-        await postBotMessage(channelId, 'JockieBot', jockie.el.paused ? 'Paused playback.' : 'Resumed playback.');
+        await postBotMessage(channelId, 'JockieBot', 'Toggled playback.');
       }
     } else if (c === 'pause') {
-      jockie.el.pause(); syncBotState();
+      jockie.el.pause(); syncBotState(false);
       await postBotMessage(channelId, 'JockieBot', 'Paused.');
     } else if (c === 'skip') {
       skipBotTrack();
-      await postBotMessage(channelId, 'JockieBot', 'Skipped to next track.');
+      await postBotMessage(channelId, 'JockieBot', 'Skipped.');
     } else if (c === 'stop') {
       stopBotPlayback();
-      await postBotMessage(channelId, 'JockieBot', 'Stopped playback & left voice.');
+      await postBotMessage(channelId, 'JockieBot', 'Stopped.');
     } else if (c === 'queue') {
       const qTxt = jockie.queue.length
-        ? jockie.queue.map((t, i) => `${i === jockie.idx ? '▶ ' : ''}${i + 1}. ${t.title}`).join('\n')
-        : 'Queue is empty. Load audio files or URLs in Server Bots.';
-      await postBotMessage(channelId, 'JockieBot', 'Current Queue', qTxt);
+        ? jockie.queue.map((t, i) => `${i === jockie.idx ? '▶ ' : ''}${i + 1}. [${t.kind}] ${t.title}`).join('\n')
+        : 'Queue is empty.';
+      await postBotMessage(channelId, 'JockieBot', 'Queue', qTxt);
     }
   }
 }
@@ -681,16 +682,12 @@ async function handleBotCommand(raw, channelId) {
 function watchNotesBadge(serverId) {
   onValue(ref(db, `servers/${serverId}/notes`), (snap) => {
     if (currentServerId !== serverId) return;
-    const notes = snap.val() || {};
     let unread = 0;
-    Object.values(notes).forEach((n) => {
-      const isForMe = n.toUid === 'all' || n.toUid === me.uid;
-      const acked = n.ackBy && n.ackBy[me.uid];
-      if (isForMe && !acked && n.fromUid !== me.uid) unread++;
+    Object.values(snap.val() || {}).forEach((n) => {
+      if ((n.toUid === 'all' || n.toUid === me.uid) && !(n.ackBy && n.ackBy[me.uid]) && n.fromUid !== me.uid) unread++;
     });
-    const badge = $('#notesBadge');
-    badge.textContent = unread;
-    badge.hidden = unread === 0;
+    $('#notesBadge').textContent = unread;
+    $('#notesBadge').hidden = unread === 0;
   });
 }
 
@@ -702,8 +699,7 @@ function renderNoteRecipients() {
   Object.entries(srv.members).forEach(([uid, m]) => {
     if (uid === me.uid) return;
     const o = document.createElement('option');
-    o.value = uid;
-    o.textContent = m.name;
+    o.value = uid; o.textContent = m.name;
     sel.append(o);
   });
 }
@@ -711,7 +707,6 @@ function renderNoteRecipients() {
 $('#navNotesBtn').onclick = () => {
   clearViewListeners();
   currentView = { type: 'notes', channelId: null };
-  renderChannelSidebar();
   renderNoteRecipients();
   showMainPane('notesView', 'Important Notes');
   setMobileTab('main');
@@ -722,21 +717,11 @@ $('#navNotesBtn').onclick = () => {
     list.innerHTML = '';
     const entries = Object.entries(snap.val() || {}).sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0));
     entries.forEach(([nid, n]) => {
-      const visible = n.toUid === 'all' || n.toUid === me.uid || n.fromUid === me.uid;
-      if (!visible) return;
+      if (n.toUid !== 'all' && n.toUid !== me.uid && n.fromUid !== me.uid) return;
       const acked = !!(n.ackBy && n.ackBy[me.uid]);
       const card = document.createElement('div');
       card.className = 'item-row';
-      card.innerHTML = `
-        <div style="min-width:0;flex:1">
-          <div class="row" style="margin-bottom:4px;flex-wrap:wrap">
-            <span class="tag"></span>
-            <strong></strong>
-            <span class="note" style="margin:0"></span>
-          </div>
-          <div style="font-size:13px;white-space:pre-wrap"></div>
-        </div>
-        <div class="row"></div>`;
+      card.innerHTML = `<div style="min-width:0;flex:1"><div class="row" style="margin-bottom:4px;flex-wrap:wrap"><span class="tag"></span><strong></strong><span class="note" style="margin:0"></span></div><div style="font-size:13px;white-space:pre-wrap"></div></div><div class="row"></div>`;
       const tag = card.querySelector('.tag');
       tag.textContent = n.priority.toUpperCase();
       if (n.priority === 'urgent' || n.priority === 'important') tag.classList.add(n.priority);
@@ -747,8 +732,7 @@ $('#navNotesBtn').onclick = () => {
       const actions = card.querySelector('.row:last-child');
       if (!acked && n.fromUid !== me.uid) {
         const ackBtn = document.createElement('button');
-        ackBtn.className = 'btn sm main';
-        ackBtn.textContent = 'Acknowledge';
+        ackBtn.className = 'btn sm main'; ackBtn.textContent = 'Acknowledge';
         ackBtn.onclick = () => set(ref(db, `servers/${currentServerId}/notes/${nid}/ackBy/${me.uid}`), true);
         actions.append(ackBtn);
       } else if (acked) {
@@ -758,8 +742,7 @@ $('#navNotesBtn').onclick = () => {
       }
       if (n.fromUid === me.uid || canManageServer(servers.get(currentServerId))) {
         const del = document.createElement('button');
-        del.className = 'btn sm danger';
-        del.textContent = 'Delete';
+        del.className = 'btn sm danger'; del.textContent = 'Delete';
         del.onclick = () => remove(ref(db, `servers/${currentServerId}/notes/${nid}`));
         actions.append(del);
       }
@@ -775,23 +758,16 @@ $('#navNotesBtn').onclick = () => {
 
 $('#noteForm').onsubmit = async (e) => {
   e.preventDefault();
-  const toUid = $('#noteTarget').value;
-  const toName = $('#noteTarget').selectedOptions[0].textContent;
   await push(ref(db, `servers/${currentServerId}/notes`), {
-    fromUid: me.uid,
-    fromName: me.name,
-    toUid,
-    toName,
-    priority: $('#notePriority').value,
-    title: $('#noteTitle').value.trim(),
-    body: $('#noteBody').value.trim(),
-    ts: Date.now()
+    fromUid: me.uid, fromName: me.name,
+    toUid: $('#noteTarget').value, toName: $('#noteTarget').selectedOptions[0].textContent,
+    priority: $('#notePriority').value, title: $('#noteTitle').value.trim(), body: $('#noteBody').value.trim(), ts: Date.now()
   });
   e.target.reset();
   toast('Note sent');
 };
 
-/* ---------- SAVED LINKS WITH CATEGORIES & SORTING ---------- */
+/* ---------- SAVED LINKS ---------- */
 let cachedLinks = [];
 function renderLinksList() {
   const list = $('#linksList');
@@ -804,50 +780,33 @@ function renderLinksList() {
     if (q && !`${l.title} ${l.url} ${l.note || ''} ${l.category}`.toLowerCase().includes(q)) return false;
     return true;
   });
-
   if (sort === 'newest') items.sort((a, b) => (b[1].ts || 0) - (a[1].ts || 0));
   else if (sort === 'alpha') items.sort((a, b) => a[1].title.localeCompare(b[1].title));
   else if (sort === 'category') items.sort((a, b) => a[1].category.localeCompare(b[1].category) || a[1].title.localeCompare(b[1].title));
 
   list.innerHTML = '';
-  if (items.length === 0) {
-    list.innerHTML = '<p class="note">No matching links.</p>';
-    return;
-  }
+  if (!items.length) { list.innerHTML = '<p class="note">No matching links.</p>'; return; }
 
   items.forEach(([lid, l]) => {
     const row = document.createElement('div');
     row.className = 'item-row';
-    row.innerHTML = `
-      <div style="min-width:0;flex:1">
-        <div class="row" style="margin-bottom:3px;flex-wrap:wrap">
-          <span class="tag"></span>
-          <strong></strong>
-          <span class="note" style="margin:0"></span>
-        </div>
-        <a target="_blank" rel="noopener noreferrer"></a>
-        <div class="note" style="margin-top:2px"></div>
-      </div>
-      <div class="row"></div>`;
+    row.innerHTML = `<div style="min-width:0;flex:1"><div class="row" style="margin-bottom:3px;flex-wrap:wrap"><span class="tag"></span><strong></strong><span class="note" style="margin:0"></span></div><a target="_blank" rel="noopener noreferrer"></a><div class="note" style="margin-top:2px"></div></div><div class="row"></div>`;
     row.querySelector('.tag').textContent = l.category;
     row.querySelector('strong').textContent = l.title;
     row.querySelector('.note').textContent = `by ${l.author || 'Member'}`;
-    const a = row.querySelector('a');
-    a.href = l.url; a.textContent = l.url;
+    const a = row.querySelector('a'); a.href = l.url; a.textContent = l.url;
     row.querySelectorAll('.note')[1].textContent = l.note || '';
 
     const acts = row.querySelector('.row:last-child');
     if (activeCall) {
-      const watchBtn = document.createElement('button');
-      watchBtn.className = 'btn sm';
-      watchBtn.textContent = 'Watch';
-      watchBtn.onclick = () => loadWatchTogetherUrl(l.url);
-      acts.append(watchBtn);
+      const wb = document.createElement('button');
+      wb.className = 'btn sm'; wb.textContent = 'Watch';
+      wb.onclick = () => loadWatchTogetherUrl(l.url);
+      acts.append(wb);
     }
     if (l.uid === me.uid || canManageServer(servers.get(currentServerId))) {
       const del = document.createElement('button');
-      del.className = 'btn sm danger';
-      del.textContent = 'Delete';
+      del.className = 'btn sm danger'; del.textContent = 'Delete';
       del.onclick = () => remove(ref(db, `servers/${currentServerId}/links/${lid}`));
       acts.append(del);
     }
@@ -858,15 +817,12 @@ function renderLinksList() {
 $('#navLinksBtn').onclick = () => {
   clearViewListeners();
   currentView = { type: 'links', channelId: null };
-  renderChannelSidebar();
   showMainPane('linksView', 'Saved Links');
   setMobileTab('main');
-
-  const unsub = onValue(ref(db, `servers/${currentServerId}/links`), (snap) => {
+  viewUnsubs.push(onValue(ref(db, `servers/${currentServerId}/links`), (snap) => {
     cachedLinks = Object.entries(snap.val() || {});
     renderLinksList();
-  });
-  viewUnsubs.push(unsub);
+  }));
 };
 
 $('#linkSearch').oninput = renderLinksList;
@@ -876,13 +832,8 @@ $('#linkSort').onchange = renderLinksList;
 $('#linkForm').onsubmit = async (e) => {
   e.preventDefault();
   await push(ref(db, `servers/${currentServerId}/links`), {
-    uid: me.uid,
-    author: me.name,
-    title: $('#linkTitle').value.trim(),
-    url: $('#linkUrl').value.trim(),
-    category: $('#linkCat').value,
-    note: $('#linkNote').value.trim(),
-    ts: Date.now()
+    uid: me.uid, author: me.name, title: $('#linkTitle').value.trim(),
+    url: $('#linkUrl').value.trim(), category: $('#linkCat').value, note: $('#linkNote').value.trim(), ts: Date.now()
   });
   e.target.reset();
   toast('Link saved');
@@ -891,7 +842,6 @@ $('#linkForm').onsubmit = async (e) => {
 $('#navBotsBtn').onclick = () => {
   clearViewListeners();
   currentView = { type: 'bots', channelId: null };
-  renderChannelSidebar();
   showMainPane('botsView', 'Server Bots');
   setMobileTab('main');
 };/* ---------- VOICE PRESENCE & AUTO-RECONNECT ---------- */
@@ -922,14 +872,12 @@ onValue(ref(db, '.info/connected'), (snap) => {
   const connected = !!snap.val();
   if (!connInitialized) { connInitialized = true; return; }
   if (!connected) {
-    isOffline = true;
     if (activeCall) {
       $('#reconnectBar').hidden = false;
       $('#reconnectText').textContent = 'Connection lost. Reconnecting…';
       $('#rejoinCallBtn').hidden = false;
     }
   } else {
-    isOffline = false;
     $('#reconnectBar').hidden = true;
     $('#rejoinCallBtn').hidden = true;
     if (activeCall && me) {
@@ -993,7 +941,10 @@ async function ensureAudioGraph() {
 
 /* ---------- JOIN / LEAVE VOICE CHANNEL ---------- */
 async function joinVoice(serverId, channelId, isReconnect = false) {
-  if (!isReconnect && activeCall && activeCall.serverId === serverId && activeCall.channelId === channelId) return;
+  if (!isReconnect && activeCall && activeCall.serverId === serverId && activeCall.channelId === channelId) {
+    setStageFocus(true);
+    return;
+  }
   if (activeCall) await disconnectVoice(false);
 
   await ensureAudioGraph();
@@ -1001,8 +952,9 @@ async function joinVoice(serverId, channelId, isReconnect = false) {
   lastCall = { serverId, channelId };
   $('#quickRejoinBtn').hidden = true;
   $('#callSection').hidden = false;
-  $('#toggleCallCollapseBtn').hidden = false;
-  $('#viewTitle').textContent = `${servers.get(serverId)?.channels?.[channelId]?.name || 'Voice'}`;
+  const chName = servers.get(serverId)?.channels?.[channelId]?.name || 'Voice';
+  $('#miniCallName').textContent = `In ${chName}`;
+  setStageFocus(true);
   if (currentView.type === 'links') renderLinksList();
 
   const peersRef = ref(db, `servers/${serverId}/voice/${channelId}/peers`);
@@ -1013,6 +965,7 @@ async function joinVoice(serverId, channelId, isReconnect = false) {
   if (snap.size >= MAX_VOICE_PEERS && !snap.hasChild(me.uid)) {
     activeCall = null;
     $('#callSection').hidden = true;
+    applyWorkspaceLayout();
     return toast(`Voice channel is full (${MAX_VOICE_PEERS} max).`);
   }
 
@@ -1063,7 +1016,6 @@ async function joinVoice(serverId, channelId, isReconnect = false) {
     const p = rtcPeers.get(uid);
     if (!p || !val) return;
 
-    // Notify sharer when someone starts or stops watching their screen
     const wasWatchingMe = p.watching === me.uid;
     const nowWatchingMe = val.watching === me.uid;
     if (!wasWatchingMe && nowWatchingMe && screenStream) {
@@ -1091,12 +1043,10 @@ async function joinVoice(serverId, channelId, isReconnect = false) {
     pendingSignals.delete(uid);
   }));
 
-  // Watch Together listener
   watchUnsub = onValue(ref(db, `servers/${serverId}/watch/${channelId}`), (s) => {
     applyRemoteWatchState(s.val());
   });
 
-  // Bot listener
   botUnsub = onValue(ref(db, `servers/${serverId}/bot/${channelId}`), (s) => {
     renderBotPresence(s.val());
   });
@@ -1131,18 +1081,19 @@ async function disconnectVoice(userInitiated = true) {
 
   if (userInitiated) {
     activeCall = null;
+    stageFocused = false;
     $('#reconnectBar').hidden = true;
     $('#quickRejoinBtn').hidden = !lastCall;
     playNotif('leave');
   }
 
   $('#callSection').hidden = true;
-  $('#toggleCallCollapseBtn').hidden = true;
   if (currentView.type === 'links') renderLinksList();
-  renderChannelSidebar();
+  applyWorkspaceLayout();
 }
 
 $('#leaveCallBtn').onclick = () => disconnectVoice(true);
+$('#miniLeaveBtn').onclick = () => disconnectVoice(true);
 
 function updateMyPeerMeta() {
   if (!activeCall || !me) return;
@@ -1154,27 +1105,20 @@ function updateMyPeerMeta() {
   }).catch(() => {});
 }
 
-/* ---------- WEBRTC MESH + AUTO QUALITY + LOW BATTERY ---------- */
+/* ---------- WEBRTC MESH + AUTO QUALITY + BATTERY ---------- */
 function sendSignal(to, data) {
   if (!activeCall || !rtcPeers.has(to)) return;
   push(ref(db, `servers/${activeCall.serverId}/voice/${activeCall.channelId}/signals/${to}`), {
-    from: me.uid,
-    data: JSON.stringify(data),
-    ts: Date.now()
+    from: me.uid, data: JSON.stringify(data), ts: Date.now()
   });
 }
 
 function createRtcPeer(uid, name, meta = {}) {
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   const p = {
-    id: uid, name, pc,
-    polite: me.uid < uid,
-    making: false, ignore: false,
-    streams: new Map(), screenId: null,
-    screenSenders: [], camSender: null,
-    watching: meta.watching || null,
-    remoteMuted: !!meta.muted,
-    prevBytes: 0, chain: Promise.resolve()
+    id: uid, name, pc, polite: me.uid < uid, making: false, ignore: false,
+    streams: new Map(), screenId: null, screenSenders: [], camSender: null,
+    watching: meta.watching || null, remoteMuted: !!meta.muted, prevBytes: 0, chain: Promise.resolve()
   };
   rtcPeers.set(uid, p);
 
@@ -1195,11 +1139,7 @@ function createRtcPeer(uid, name, meta = {}) {
     renderCallUI();
   };
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === 'connected') {
-      applyAutoQualityPreset();
-      applyScreenParams();
-      applyAudioParams();
-    }
+    if (pc.connectionState === 'connected') { applyAutoQualityPreset(); applyScreenParams(); applyAudioParams(); }
     if (pc.connectionState === 'failed') pc.restartIce();
   };
 
@@ -1249,17 +1189,12 @@ function applyAutoQualityPreset() {
   if ($('#qualityPreset').value !== 'auto') return;
   const viewers = Math.max(1, rtcPeers.size);
   const cores = navigator.hardwareConcurrency || 4;
-
-  // Smart auto tuning for smoothness + battery
   if (viewers >= 3 || cores <= 4) {
-    $('#fps').value = '60';
-    $('#bitrate').value = '6';
+    $('#fps').value = '60'; $('#bitrate').value = '6';
   } else if (viewers === 2) {
-    $('#fps').value = '60';
-    $('#bitrate').value = '10';
+    $('#fps').value = '60'; $('#bitrate').value = '10';
   } else {
-    $('#fps').value = '100';
-    $('#bitrate').value = '10';
+    $('#fps').value = '100'; $('#bitrate').value = '10';
   }
   $('#res').value = '1080';
   $('#codec').value = 'H264';
@@ -1332,7 +1267,7 @@ async function applyAudioParams() {
   }
 }
 
-/* ---------- SCREEN SHARING & SOURCE SWITCHING ---------- */
+/* ---------- SCREEN SHARING ---------- */
 function setCodec(p, sender) {
   const pref = $('#codec').value;
   if (pref === 'auto') return;
@@ -1385,10 +1320,7 @@ function getDisplaySource() {
   return navigator.mediaDevices.getDisplayMedia({
     video,
     audio: $('#sysaudio').checked ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
-    selfBrowserSurface: 'exclude',
-    surfaceSwitching: 'include',
-    systemAudio: 'include',
-    monitorTypeSurfaces: 'include'
+    selfBrowserSurface: 'exclude', surfaceSwitching: 'include', systemAudio: 'include', monitorTypeSurfaces: 'include'
   });
 }
 
@@ -1396,13 +1328,8 @@ async function startScreen() {
   if (!activeCall) return toast('Join a voice channel first');
   if (!navigator.mediaDevices?.getDisplayMedia) return toast('Screen share unsupported on this browser');
   applyAutoQualityPreset();
-  try {
-    screenStream = await getDisplaySource();
-  } catch (e) {
-    screenStream = null;
-    if (e.name !== 'NotAllowedError') toast('Could not start screen share');
-    return;
-  }
+  try { screenStream = await getDisplaySource(); }
+  catch (e) { screenStream = null; if (e.name !== 'NotAllowedError') toast('Could not start screen share'); return; }
   const vt = screenStream.getVideoTracks()[0];
   vt.contentHint = 'motion';
   vt.onended = stopScreen;
@@ -1410,6 +1337,8 @@ async function startScreen() {
   rtcPeers.forEach(addScreenToPeer);
   [300, 1200, 3000].forEach((ms) => setTimeout(applyScreenParams, ms));
   stageSel = 'me';
+  setStageFocus(true);
+  setMobileTab('call');
   updateMyPeerMeta();
   updateCallButtons();
   renderCallUI();
@@ -1480,7 +1409,7 @@ async function toggleCam() {
   renderCallUI();
 }
 
-/* ---------- RENDER CALL UI & FULLSCREEN CONTROLS ---------- */
+/* ---------- RENDER CALL UI & FULLSCREEN ---------- */
 function sharers() {
   const list = [];
   rtcPeers.forEach((p) => {
@@ -1528,7 +1457,6 @@ function renderCallUI() {
   if (!list.find((x) => x.key === stageSel)) stageSel = list.length ? list[list.length - 1].key : null;
   const cur = list.find((x) => x.key === stageSel);
 
-  // Track which sharer we are currently watching so sharer gets notified
   const newWatching = cur && !cur.local ? cur.key : null;
   if (newWatching !== watchingUid) {
     watchingUid = newWatching;
@@ -1565,6 +1493,8 @@ function updateCallButtons() {
   const muted = !hasMic || !micOn;
   $('#micBtn').textContent = muted ? 'Unmute' : 'Mute';
   $('#micBtn').classList.toggle('off', muted);
+  $('#miniMuteBtn').textContent = muted ? 'Unmute' : 'Mute';
+  $('#miniMuteBtn').classList.toggle('off', muted);
   $('#fsMuteBtn').textContent = muted ? 'Unmute' : 'Mute';
   $('#fsMuteBtn').classList.toggle('off', muted);
 
@@ -1579,10 +1509,10 @@ function updateCallButtons() {
   $('#fsShareBtn').classList.toggle('on', !!screenStream);
 
   $('#switchBtn').hidden = !screenStream;
-  $('#musicBtn').classList.toggle('on', !jockie.el.paused);
+  $('#musicBtn').classList.toggle('on', jockie.active);
 }
 
-/* ---------- FULLSCREEN FIX + IN-FULLSCREEN CONTROLS ---------- */
+/* ---------- FULLSCREEN ---------- */
 async function toggleFullscreen() {
   const wrap = $('#stageWrap');
   try {
@@ -1606,6 +1536,7 @@ document.addEventListener('webkitfullscreenchange', onFsChange);
 $('#fsBtn').onclick = toggleFullscreen;
 $('#fsExitBtn').onclick = toggleFullscreen;
 $('#fsMuteBtn').onclick = toggleMic;
+$('#miniMuteBtn').onclick = toggleMic;
 $('#fsCamBtn').onclick = toggleCam;
 $('#fsShareBtn').onclick = () => (screenStream ? stopScreen() : startScreen());
 $('#stageVideo').ondblclick = toggleFullscreen;
@@ -1617,7 +1548,7 @@ $('#stageWrap').addEventListener('click', () => {
   }
 });
 
-/* ---------- LIGHTWEIGHT STATS (PAUSED IN BACKGROUND FOR BATTERY) ---------- */
+/* ---------- LIGHTWEIGHT STATS ---------- */
 function startStatsLoop() {
   if (statsTimer) clearInterval(statsTimer);
   statsTimer = setInterval(async () => {
@@ -1668,16 +1599,11 @@ async function loadWatchTogetherUrl(rawUrl) {
   if (!activeCall) return toast('Join a voice call first to Watch Together');
   const parsed = parseWatchUrl(rawUrl);
   await set(ref(db, `servers/${activeCall.serverId}/watch/${activeCall.channelId}`), {
-    url: parsed.rawUrl,
-    embedUrl: parsed.embedUrl,
-    mode: parsed.mode,
-    playing: true,
-    time: 0,
-    updatedAt: Date.now(),
-    updatedBy: me.uid,
-    updatedByName: me.name
+    url: parsed.rawUrl, embedUrl: parsed.embedUrl, mode: parsed.mode,
+    playing: true, time: 0, updatedAt: Date.now(), updatedBy: me.uid, updatedByName: me.name
   });
   $('#watchModal').close();
+  setStageFocus(true);
   setMobileTab('call');
 }
 
@@ -1693,11 +1619,7 @@ function clearWatchLocal() {
 }
 
 function applyRemoteWatchState(state) {
-  if (!state || !state.url) {
-    clearWatchLocal();
-    renderCallUI();
-    return;
-  }
+  if (!state || !state.url) { clearWatchLocal(); renderCallUI(); return; }
   const prevUrl = watchState?.url;
   watchState = state;
   $('#watchBar').hidden = false;
@@ -1720,8 +1642,7 @@ function applyRemoteWatchState(state) {
     wf.hidden = false;
     if (prevUrl !== state.url) wf.src = state.embedUrl;
     if (state.mode === 'youtube' && wf.contentWindow) {
-      const func = state.playing ? 'playVideo' : 'pauseVideo';
-      wf.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*');
+      wf.contentWindow.postMessage(JSON.stringify({ event: 'command', func: state.playing ? 'playVideo' : 'pauseVideo', args: [] }), '*');
     }
   }
   renderCallUI();
@@ -1730,21 +1651,14 @@ function applyRemoteWatchState(state) {
 async function toggleWatchPlayPause() {
   if (!activeCall || !watchState) return;
   const wv = $('#watchVideo');
-  const nextPlaying = !watchState.playing;
-  const currentTime = watchState.mode === 'media' ? wv.currentTime : (watchState.time || 0);
   await update(ref(db, `servers/${activeCall.serverId}/watch/${activeCall.channelId}`), {
-    playing: nextPlaying,
-    time: currentTime,
-    updatedAt: Date.now(),
-    updatedBy: me.uid,
-    updatedByName: me.name
+    playing: !watchState.playing,
+    time: watchState.mode === 'media' ? wv.currentTime : (watchState.time || 0),
+    updatedAt: Date.now(), updatedBy: me.uid, updatedByName: me.name
   });
 }
 
-$('#watchOpenBtn').onclick = () => {
-  if (!activeCall) return toast('Join a voice channel first');
-  $('#watchModal').showModal();
-};
+$('#watchOpenBtn').onclick = () => { if (!activeCall) return toast('Join a voice channel first'); $('#watchModal').showModal(); };
 $('#closeWatchModal').onclick = () => $('#watchModal').close();
 $('#startWatchBtn').onclick = () => {
   const u = $('#watchUrlIn').value.trim();
@@ -1754,14 +1668,34 @@ $('#startWatchBtn').onclick = () => {
 $('#watchPlayBtn').onclick = toggleWatchPlayPause;
 $('#fsWatchPlayBtn').onclick = toggleWatchPlayPause;
 $('#watchSyncBtn').onclick = () => applyRemoteWatchState(watchState);
-$('#watchPopoutBtn').onclick = () => {
-  if (watchState?.url) window.open(watchState.url, '_blank', 'noopener');
-};
-$('#watchStopBtn').onclick = () => {
-  if (activeCall) remove(ref(db, `servers/${activeCall.serverId}/watch/${activeCall.channelId}`));
-};
+$('#watchPopoutBtn').onclick = () => { if (watchState?.url) window.open(watchState.url, '_blank', 'noopener'); };
+$('#watchStopBtn').onclick = () => { if (activeCall) remove(ref(db, `servers/${activeCall.serverId}/watch/${activeCall.channelId}`)); };
 
-/* ---------- JOCKIEBOT VOICE AUDIO PLAYER ---------- */
+/* ---------- JOCKIEBOT: YOUTUBE, SPOTIFY EMBED, FILES & DIRECT AUDIO ---------- */
+function parseBotUrl(rawUrl) {
+  const u = rawUrl.trim();
+  // YouTube playlist or video (including music.youtube.com & youtu.be)
+  const listMatch = u.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  const ytMatch = u.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|music\.youtube\.com\/watch\?v=)([A-Za-z0-9_-]{6,})/);
+  if (ytMatch || (u.includes('youtube.com/playlist') && listMatch)) {
+    const embedUrl = ytMatch
+      ? `https://www.youtube.com/embed/${ytMatch[1]}?enablejsapi=1&autoplay=1${listMatch ? `&list=${listMatch[1]}` : ''}`
+      : `https://www.youtube.com/embed/videoseries?enablejsapi=1&autoplay=1&list=${listMatch[1]}`;
+    return { kind: 'youtube', title: listMatch ? 'YouTube Playlist' : `YouTube (${ytMatch[1]})`, url: u, embedUrl };
+  }
+  // Spotify track / playlist / album / episode
+  const spMatch = u.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(track|playlist|album|episode)\/([A-Za-z0-9]+)/);
+  if (spMatch) {
+    return {
+      kind: 'spotify',
+      title: `Spotify ${spMatch[1]}`,
+      url: u,
+      embedUrl: `https://open.spotify.com/embed/${spMatch[1]}/${spMatch[2]}?utm_source=generator&theme=0`
+    };
+  }
+  return { kind: 'audio', title: u.split('/').pop().split('?')[0] || 'Audio Stream', url: u, embedUrl: '' };
+}
+
 function ensureBotAudioGraph() {
   if (jockie.ready || !audioCtx) return;
   const src = audioCtx.createMediaElementSource(jockie.el);
@@ -1773,26 +1707,50 @@ function ensureBotAudioGraph() {
   jockie.ready = true;
 }
 
-function syncBotState() {
+function syncBotState(playingFlag = null) {
   if (!activeCall) return;
   const cur = jockie.queue[jockie.idx];
   set(ref(db, `servers/${activeCall.serverId}/bot/${activeCall.channelId}`), {
     active: jockie.active,
+    kind: cur ? cur.kind : null,
     trackTitle: cur ? cur.title : '',
-    playing: !jockie.el.paused,
+    embedUrl: cur ? (cur.embedUrl || '') : '',
+    playing: playingFlag !== null ? playingFlag : !jockie.el.paused,
     updatedAt: Date.now()
   });
 }
 
+let lastBotEmbedUrl = '';
 function renderBotPresence(b) {
   if (b && b.active) {
     const el = tileFor('__bot__', false, true);
     el.querySelector('.nm').textContent = `JockieBot${b.trackTitle ? ' · ' + b.trackTitle : ''}`;
     el.querySelector('.av').textContent = '♪';
-  } else if (tiles.has('__bot__')) {
-    tiles.get('__bot__').remove();
-    tiles.delete('__bot__');
+
+    if (b.kind === 'youtube' || b.kind === 'spotify') {
+      $('#botEmbedWrap').hidden = false;
+      if (b.embedUrl && lastBotEmbedUrl !== b.embedUrl) {
+        lastBotEmbedUrl = b.embedUrl;
+        $('#botEmbedFrame').src = b.embedUrl;
+      }
+      if (b.kind === 'youtube' && $('#botEmbedFrame').contentWindow) {
+        $('#botEmbedFrame').contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: b.playing ? 'playVideo' : 'pauseVideo', args: [] }), '*'
+        );
+      }
+      $('#botNowPlaying').textContent = `${b.playing ? 'Playing' : 'Paused'}: ${b.trackTitle}`;
+    } else {
+      lastBotEmbedUrl = '';
+      $('#botEmbedWrap').hidden = true;
+      $('#botEmbedFrame').src = 'about:blank';
+    }
+  } else {
+    lastBotEmbedUrl = '';
+    $('#botEmbedWrap').hidden = true;
+    $('#botEmbedFrame').src = 'about:blank';
+    if (tiles.has('__bot__')) { tiles.get('__bot__').remove(); tiles.delete('__bot__'); }
   }
+  updateCallButtons();
 }
 
 function renderBotQueue() {
@@ -1801,17 +1759,20 @@ function renderBotQueue() {
   jockie.queue.forEach((t, i) => {
     const row = document.createElement('div');
     row.className = 'item-row';
-    row.innerHTML = `<span style="font-size:13px">${i === jockie.idx ? '▶ ' : ''}${i + 1}. </span>`;
+    row.innerHTML = `<span style="font-size:13px">${i === jockie.idx ? '▶ ' : ''}${i + 1}. [${t.kind}] </span>`;
     row.querySelector('span').append(document.createTextNode(t.title));
     const playB = document.createElement('button');
-    playB.className = 'btn sm';
-    playB.textContent = 'Play';
+    playB.className = 'btn sm'; playB.textContent = 'Play';
     playB.onclick = () => playBotTrack(i);
     row.append(playB);
     list.append(row);
   });
   const cur = jockie.queue[jockie.idx];
-  $('#botNowPlaying').textContent = cur ? `${jockie.el.paused ? 'Paused' : 'Playing'}: ${cur.title}` : 'Idle';
+  if (cur && cur.kind === 'audio') {
+    $('#botNowPlaying').textContent = `${jockie.el.paused ? 'Paused' : 'Playing'}: ${cur.title}`;
+  } else if (!cur) {
+    $('#botNowPlaying').textContent = 'Idle';
+  }
   updateCallButtons();
 }
 
@@ -1823,22 +1784,44 @@ function queueBotTrack(track) {
 
 async function playBotTrack(i) {
   if (!activeCall) return toast('Join a voice channel first');
+  const track = jockie.queue[i];
+  if (!track) return;
   await ensureAudioGraph();
-  ensureBotAudioGraph();
   jockie.active = true;
   jockie.idx = i;
-  jockie.el.src = jockie.queue[i].url;
-  try { await jockie.el.play(); } catch { toast('Could not stream audio URL (CORS or invalid file)'); }
+  jockie.currentKind = track.kind;
+
+  if (track.kind === 'audio') {
+    ensureBotAudioGraph();
+    $('#botEmbedWrap').hidden = true;
+    jockie.el.src = track.url;
+    try { await jockie.el.play(); } catch { toast('Direct audio URL blocked by CORS or unsupported'); }
+    syncBotState(true);
+  } else {
+    jockie.el.pause();
+    jockie.el.removeAttribute('src');
+    $('#botEmbedWrap').hidden = false;
+    lastBotEmbedUrl = track.embedUrl;
+    $('#botEmbedFrame').src = track.embedUrl;
+    syncBotState(true);
+  }
   renderBotQueue();
-  syncBotState();
 }
 
 function toggleBotPlay() {
   if (!jockie.queue.length) return toast('Load audio files or a URL first');
   if (jockie.idx < 0) return playBotTrack(0);
-  jockie.el.paused ? jockie.el.play() : jockie.el.pause();
+  const cur = jockie.queue[jockie.idx];
+  if (cur.kind === 'audio') {
+    jockie.el.paused ? jockie.el.play() : jockie.el.pause();
+    syncBotState(!jockie.el.paused);
+  } else if (cur.kind === 'youtube') {
+    jockie._ytPlaying = jockie._ytPlaying === false;
+    syncBotState(jockie._ytPlaying);
+  } else {
+    toast('Use Play inside the Spotify player, or click Share Spotify/Music Tab.');
+  }
   renderBotQueue();
-  syncBotState();
 }
 
 function skipBotTrack() {
@@ -1851,8 +1834,11 @@ function stopBotPlayback() {
   jockie.el.removeAttribute('src');
   jockie.active = false;
   jockie.idx = -1;
+  lastBotEmbedUrl = '';
+  $('#botEmbedWrap').hidden = true;
+  $('#botEmbedFrame').src = 'about:blank';
   renderBotQueue();
-  syncBotState();
+  syncBotState(false);
 }
 
 jockie.el.onended = skipBotTrack;
@@ -1860,20 +1846,21 @@ $('#botJoinVoiceBtn').onclick = async () => {
   if (!activeCall) return toast('Join a voice channel first');
   await ensureAudioGraph();
   jockie.active = true;
-  syncBotState();
+  syncBotState(false);
   toast('JockieBot added to voice');
 };
 $('#botAddFilesBtn').onclick = () => $('#botFilesInput').click();
 $('#botFilesInput').onchange = (e) => {
-  [...e.target.files].forEach((f) => queueBotTrack({ title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f) }));
+  [...e.target.files].forEach((f) => queueBotTrack({ kind: 'audio', title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f), embedUrl: '' }));
   e.target.value = '';
 };
 $('#botAddUrlBtn').onclick = () => {
   const u = $('#botUrlInput').value.trim();
-  if (!/^https?:\/\//i.test(u)) return toast('Enter a valid audio URL');
-  queueBotTrack({ title: u.split('/').pop().split('?')[0] || 'Audio Stream', url: u });
+  if (!/^https?:\/\//i.test(u)) return toast('Enter a valid URL');
+  queueBotTrack(parseBotUrl(u));
   $('#botUrlInput').value = '';
 };
+$('#botShareTabBtn').onclick = () => startScreen();
 $('#botPlayBtn').onclick = toggleBotPlay;
 $('#botSkipBtn').onclick = skipBotTrack;
 $('#botStopBtn').onclick = stopBotPlayback;
@@ -1885,27 +1872,17 @@ $('#micBtn').onclick = toggleMic;
 $('#camBtn').onclick = toggleCam;
 $('#shareBtn').onclick = () => (screenStream ? stopScreen() : startScreen());
 $('#switchBtn').onclick = switchSource;
-$('#toggleCallCollapseBtn').onclick = () => {
-  const sec = $('#callSection');
-  sec.classList.toggle('compact');
-  $('#toggleCallCollapseBtn').textContent = sec.classList.contains('compact') ? 'Expand call' : 'Compact call';
-};
 
-['#fps', '#res', '#bitrate', '#codec', '#degrade'].forEach((id) => {
-  $(id).onchange = applyScreenParams;
-});
+['#fps', '#res', '#bitrate', '#codec', '#degrade'].forEach((id) => { $(id).onchange = applyScreenParams; });
 $('#smoothing').onchange = applyAllReceiverSmoothing;
 
 function setMobileTab(tab) {
   document.body.dataset.mob = tab;
   $$('#mobileNav button').forEach((b) => b.classList.toggle('active', b.dataset.mobTab === tab));
+  if (tab === 'call' && activeCall) setStageFocus(true);
 }
-$$('#mobileNav button').forEach((b) => {
-  b.onclick = () => setMobileTab(b.dataset.mobTab);
-});
+$$('#mobileNav button').forEach((b) => { b.onclick = () => setMobileTab(b.dataset.mobTab); });
 
 window.addEventListener('beforeunload', () => {
-  if (activeCall && me) {
-    remove(ref(db, `servers/${activeCall.serverId}/voice/${activeCall.channelId}/peers/${me.uid}`));
-  }
+  if (activeCall && me) remove(ref(db, `servers/${activeCall.serverId}/voice/${activeCall.channelId}/peers/${me.uid}`));
 });
