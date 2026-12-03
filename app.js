@@ -19,6 +19,7 @@ const FIREBASE_CONFIG = {
   appId: "1:560968483934:web:4b3bd14d965a66e95a60cf"
 };
 
+const DEFAULT_YT_API_KEY = ""; // Optional: paste your YouTube Data API v3 Key here, or set it in Settings -> Stage & API
 const SPOTIFY_CLIENT_ID = "d21e6e75f46d46f1baa70a8f109460ef";
 const SPOTIFY_REDIRECT = location.origin + location.pathname;
 const SPOTIFY_SCOPES = "streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state playlist-read-private";
@@ -42,6 +43,7 @@ let me = null, isAdmin = false, currentServerId = null;
 let currentView = { type: 'text', channelId: null };
 let stageFocused = false, sideChatOpen = false;
 let activeCall = null, lastCall = null;
+let pendingAvatarData = undefined;
 
 const servers = new Map();
 const voiceOccupancy = new Map();
@@ -49,12 +51,13 @@ const voiceUnsubs = [];
 let viewUnsubs = [], watchUnsub = null, botUnsub = null, watchState = null;
 
 let micStream = new MediaStream(), micTrack = null, camTrack = null, screenStream = null;
-let rawMicMedia = null, micSourceNode = null;
+let rawMicMedia = null, micSourceNode = null, localAnalyser = null;
 let audioCtx = null, audioDest = null, micGain = null, botGain = null;
 let hasMic = false, micOn = true, stageSel = null, watchingUid = null;
-const rtcPeers = new Map(), tiles = new Map(), pendingSignals = new Map();
-let statsTimer = null;
+const rtcPeers = new Map(), tiles = new Map(), pendingSignals = new Map(), peerAnalysers = new Map();
+let statsTimer = null, vadTimer = null;
 
+let ytPanelOpen = false, ytSyncMode = true, ytHomeLoaded = false, ytSoloUrl = '';
 let spPlayer = null, spDeviceId = null, spPremium = false;
 let lastBotEmbedUrl = '', lastSyncedSpUri = '', lastSyncedSpPlay = null;
 
@@ -79,6 +82,18 @@ function setTip(el, text) {
 
 function makeCode(len = 6) {
   return Array.from(crypto.getRandomValues(new Uint8Array(len)), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+}
+
+function renderAvatarEl(container, name, avatarUrl) {
+  container.innerHTML = '';
+  if (avatarUrl) {
+    const img = document.createElement('img');
+    img.src = avatarUrl;
+    img.alt = name || '';
+    container.append(img);
+  } else {
+    container.textContent = (name || '?')[0].toUpperCase();
+  }
 }
 
 let chimeCtx = null;
@@ -111,7 +126,7 @@ function playNotif(kind) {
   } catch {}
 }
 
-/* ---------- SPOTIFY OAUTH PKCE & WEB PLAYBACK SDK ---------- */
+/* ---------- SPOTIFY OAUTH PKCE & SDK ---------- */
 function b64Url(buf) {
   return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
@@ -121,36 +136,22 @@ async function startSpotifyLogin() {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   localStorage.setItem('sp_verifier', verifier);
   const params = new URLSearchParams({
-    client_id: SPOTIFY_CLIENT_ID,
-    response_type: 'code',
-    redirect_uri: SPOTIFY_REDIRECT,
-    code_challenge_method: 'S256',
-    code_challenge: b64Url(digest),
-    scope: SPOTIFY_SCOPES
+    client_id: SPOTIFY_CLIENT_ID, response_type: 'code', redirect_uri: SPOTIFY_REDIRECT,
+    code_challenge_method: 'S256', code_challenge: b64Url(digest), scope: SPOTIFY_SCOPES
   });
   location.href = `https://accounts.spotify.com/authorize?${params}`;
 }
 
 async function handleSpotifyCallback() {
-  const url = new URL(location.href);
-  const code = url.searchParams.get('code');
-  const verifier = localStorage.getItem('sp_verifier');
+  const url = new URL(location.href), code = url.searchParams.get('code'), verifier = localStorage.getItem('sp_verifier');
   if (!code || !verifier) return;
-  url.searchParams.delete('code');
-  url.searchParams.delete('state');
+  url.searchParams.delete('code'); url.searchParams.delete('state');
   history.replaceState(null, '', url.pathname + url.search);
   localStorage.removeItem('sp_verifier');
   try {
     const res = await fetch('https://accounts.spotify.com/api/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: SPOTIFY_CLIENT_ID,
-        grant_type: 'authorization_code',
-        code,
-        redirect_uri: SPOTIFY_REDIRECT,
-        code_verifier: verifier
-      })
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: SPOTIFY_CLIENT_ID, grant_type: 'authorization_code', code, redirect_uri: SPOTIFY_REDIRECT, code_verifier: verifier })
     });
     const d = await res.json();
     if (d.access_token) {
@@ -162,15 +163,13 @@ async function handleSpotifyCallback() {
 }
 
 async function getSpotifyToken() {
-  const token = localStorage.getItem('sp_token');
-  const exp = +(localStorage.getItem('sp_exp') || 0);
+  const token = localStorage.getItem('sp_token'), exp = +(localStorage.getItem('sp_exp') || 0);
   if (token && Date.now() < exp) return token;
   const refresh = localStorage.getItem('sp_refresh');
   if (!refresh) return null;
   try {
     const res = await fetch('https://accounts.spotify.com/api/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: SPOTIFY_CLIENT_ID, grant_type: 'refresh_token', refresh_token: refresh })
     });
     const d = await res.json();
@@ -187,16 +186,13 @@ async function getSpotifyToken() {
 function disconnectSpotify() {
   ['sp_token', 'sp_refresh', 'sp_exp'].forEach((k) => localStorage.removeItem(k));
   if (spPlayer) { spPlayer.disconnect(); spPlayer = null; }
-  spDeviceId = null; spPremium = false;
-  updateSpotifyUI();
+  spDeviceId = null; spPremium = false; updateSpotifyUI();
 }
 
 function updateSpotifyUI() {
   const hasTok = !!localStorage.getItem('sp_token');
   $('#botSpotifyAuthBtn').textContent = hasTok ? 'Disconnect Spotify' : 'Connect Spotify';
-  $('#botSpotifyStatus').textContent = spDeviceId
-    ? 'Spotify: Premium Ready'
-    : hasTok ? 'Spotify: Connected (Embed/Search)' : 'Spotify: not connected';
+  $('#botSpotifyStatus').textContent = spDeviceId ? 'Spotify: Premium Ready' : hasTok ? 'Spotify: Connected (Embed/Search)' : 'Spotify: not connected';
 }
 
 async function initSpotifySDK() {
@@ -206,9 +202,7 @@ async function initSpotifySDK() {
   const boot = () => {
     if (!window.Spotify || spPlayer) return;
     spPlayer = new window.Spotify.Player({
-      name: 'FrameRoom Music',
-      getOAuthToken: (cb) => getSpotifyToken().then((t) => cb(t || '')),
-      volume: +$('#botVol').value
+      name: 'FrameRoom Music', getOAuthToken: (cb) => getSpotifyToken().then((t) => cb(t || '')), volume: +$('#botVol').value
     });
     spPlayer.addListener('ready', ({ device_id }) => { spDeviceId = device_id; spPremium = true; updateSpotifyUI(); });
     spPlayer.addListener('not_ready', () => { spDeviceId = null; updateSpotifyUI(); });
@@ -220,40 +214,29 @@ async function initSpotifySDK() {
     });
     spPlayer.connect();
   };
-  if (window.Spotify) boot();
-  else window.onSpotifyWebPlaybackSDKReady = boot;
+  if (window.Spotify) boot(); else window.onSpotifyWebPlaybackSDKReady = boot;
 }
 
 $('#botSpotifyAuthBtn').onclick = () => {
   if (localStorage.getItem('sp_token')) disconnectSpotify();
   else startSpotifyLogin();
 };
-
 await handleSpotifyCallback();
 
 /* ---------- AUTHENTICATION ---------- */
 $('#loginForm').onsubmit = async (e) => {
-  e.preventDefault();
-  $('#authErr').textContent = '';
-  $('#loginBtn').disabled = true;
-  try {
-    await signInWithEmailAndPassword(auth, $('#loginEmail').value.trim(), $('#loginPass').value);
-  } catch (err) {
-    $('#authErr').textContent = err.message.replace('Firebase: ', '');
-    $('#loginBtn').disabled = false;
-  }
+  e.preventDefault(); $('#authErr').textContent = ''; $('#loginBtn').disabled = true;
+  try { await signInWithEmailAndPassword(auth, $('#loginEmail').value.trim(), $('#loginPass').value); }
+  catch (err) { $('#authErr').textContent = err.message.replace('Firebase: ', ''); $('#loginBtn').disabled = false; }
 };
 
 $('#signOutBtn').onclick = async () => {
-  await disconnectVoice(true);
-  $('#userSettingsModal').close();
-  await signOut(auth);
+  await disconnectVoice(true); $('#userSettingsModal').close(); await signOut(auth);
 };
 
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
-    me = null; isAdmin = false;
-    $('#authScreen').hidden = false; $('#app').hidden = true; $('#loginBtn').disabled = false;
+    me = null; isAdmin = false; $('#authScreen').hidden = false; $('#app').hidden = true; $('#loginBtn').disabled = false;
     return;
   }
   try {
@@ -261,26 +244,20 @@ onAuthStateChanged(auth, async (user) => {
     isAdmin = admSnap.val() === true;
     let profile = userSnap.val();
     if (!profile && isAdmin) {
-      profile = { name: user.email.split('@')[0], email: user.email, role: 'admin', status: 'online', disabled: false, createdAt: Date.now() };
+      profile = { name: user.email.split('@')[0], email: user.email, role: 'admin', status: 'online', color: '#eab308', disabled: false, createdAt: Date.now() };
       await set(ref(db, `users/${user.uid}`), profile);
     }
     if (!profile || profile.disabled === true) {
-      await signOut(auth);
-      $('#authErr').textContent = 'Account not active. Contact an administrator.';
-      $('#loginBtn').disabled = false;
-      return;
+      await signOut(auth); $('#authErr').textContent = 'Account not active.'; $('#loginBtn').disabled = false; return;
     }
-    me = { uid: user.uid, ...profile };
+    me = { uid: user.uid, color: '#f3f4f6', ...profile };
     loadUserSettingsToUI();
     $('#authScreen').hidden = true; $('#app').hidden = false;
     $('#adminTabBtn').hidden = !isAdmin;
     if (isAdmin) watchAdminUsers();
     initSpotifySDK();
     startServersSubscription();
-  } catch (err) {
-    $('#authErr').textContent = err.message;
-    $('#loginBtn').disabled = false;
-  }
+  } catch (err) { $('#authErr').textContent = err.message; $('#loginBtn').disabled = false; }
 });
 
 /* ---------- ADMIN USER CREATION ---------- */
@@ -288,22 +265,17 @@ let adminWorkerApp = null;
 $('#adminCreateUserForm').onsubmit = async (e) => {
   e.preventDefault();
   if (!isAdmin) return;
-  const msg = $('#admMsg');
-  msg.textContent = 'Creating account…';
+  const msg = $('#admMsg'); msg.textContent = 'Creating account…';
   try {
     if (!adminWorkerApp) adminWorkerApp = initializeApp(FIREBASE_CONFIG, 'AdminWorker');
     const workerAuth = getAuth(adminWorkerApp);
     const cred = await createUserWithEmailAndPassword(workerAuth, $('#admEmail').value.trim(), $('#admPass').value);
     await set(ref(db, `users/${cred.user.uid}`), {
       name: $('#admName').value.trim(), email: $('#admEmail').value.trim(),
-      role: $('#admRole').value, status: 'online', disabled: false, createdAt: Date.now()
+      role: $('#admRole').value, status: 'online', color: '#f3f4f6', disabled: false, createdAt: Date.now()
     });
-    await signOut(workerAuth);
-    e.target.reset();
-    msg.textContent = 'Account created.';
-  } catch (err) {
-    msg.textContent = err.message.replace('Firebase: ', '');
-  }
+    await signOut(workerAuth); e.target.reset(); msg.textContent = 'Account created.';
+  } catch (err) { msg.textContent = err.message.replace('Firebase: ', ''); }
 };
 
 function watchAdminUsers() {
@@ -326,27 +298,80 @@ function watchAdminUsers() {
   });
 }
 
-/* ---------- USER SETTINGS ---------- */
+/* ---------- PROFILE PIC, NAME COLORS & SCREEN LAYOUT SETTINGS ---------- */
+function applyLayoutSettings() {
+  const sec = $('#callSection');
+  sec.classList.remove('layout-stage', 'layout-theater', 'layout-grid', 'tiles-sm', 'tiles-md', 'tiles-lg');
+  sec.classList.add(`layout-${$('#layoutMode').value}`, `tiles-${$('#tileSize').value}`);
+}
+
+function getYtApiKey() {
+  return ($('#ytApiKeyIn').value || localStorage.getItem('fr_yt_key') || DEFAULT_YT_API_KEY || '').trim();
+}
+
 function loadUserSettingsToUI() {
   $('#meName').textContent = me.name;
-  $('#meAv').textContent = (me.name || '?').slice(0, 1).toUpperCase();
+  $('#meName').style.color = me.color || '#f3f4f6';
+  renderAvatarEl($('#meAv'), me.name, me.avatar);
   $('#meStatus').textContent = me.status || 'online';
+
   $('#setName').value = me.name || '';
   $('#setStatus').value = me.status || 'online';
+  $('#setNameColor').value = me.color || '#f3f4f6';
+  pendingAvatarData = me.avatar || '';
+  renderAvatarEl($('#setAvatarPreview'), me.name, pendingAvatarData);
+  $$('#colorSwatches .swatch').forEach((s) => s.classList.toggle('active', s.dataset.color === $('#setNameColor').value));
+
   const s = me.settings || {};
-  ['qualityPreset', 'fps', 'res', 'bitrate', 'codec', 'degrade', 'smoothing'].forEach((k) => { if (s[k]) $(`#${k}`).value = s[k]; });
+  ['qualityPreset', 'fps', 'res', 'bitrate', 'codec', 'degrade', 'smoothing', 'layoutMode', 'tileSize'].forEach((k) => { if (s[k]) $(`#${k}`).value = s[k]; });
+  if (s.ytApiKey) { $('#ytApiKeyIn').value = s.ytApiKey; localStorage.setItem('fr_yt_key', s.ytApiKey); }
+  else if (localStorage.getItem('fr_yt_key')) $('#ytApiKeyIn').value = localStorage.getItem('fr_yt_key');
   if (typeof s.notifEnabled === 'boolean') $('#notifEnabled').checked = s.notifEnabled;
   if (s.notifVol !== undefined) $('#notifVol').value = s.notifVol;
   if (typeof s.sysaudio === 'boolean') $('#sysaudio').checked = s.sysaudio;
   if (typeof s.lowBatteryMode === 'boolean') $('#lowBatteryMode').checked = s.lowBatteryMode;
   syncQualityLock();
+  applyLayoutSettings();
 }
+
+$('#setAvatarBtn').onclick = () => $('#setAvatarFile').click();
+$('#removeAvatarBtn').onclick = () => { pendingAvatarData = ''; renderAvatarEl($('#setAvatarPreview'), $('#setName').value || me.name, ''); };
+$('#setAvatarFile').onchange = (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+    const ctx2 = c.getContext('2d');
+    const size = Math.min(img.width, img.height);
+    ctx2.drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 128, 128);
+    pendingAvatarData = c.toDataURL('image/jpeg', 0.8);
+    renderAvatarEl($('#setAvatarPreview'), $('#setName').value || me.name, pendingAvatarData);
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+  e.target.value = '';
+};
+
+$$('#colorSwatches .swatch').forEach((b) => {
+  b.onclick = () => {
+    $('#setNameColor').value = b.dataset.color;
+    $$('#colorSwatches .swatch').forEach((x) => x.classList.toggle('active', x === b));
+  };
+});
+$('#setNameColor').oninput = () => $$('#colorSwatches .swatch').forEach((x) => x.classList.toggle('active', x.dataset.color === $('#setNameColor').value));
 
 function syncQualityLock() {
   const isAuto = $('#qualityPreset').value === 'auto';
   ['#fps', '#res', '#bitrate', '#codec', '#degrade', '#smoothing'].forEach((id) => ($(id).disabled = isAuto));
 }
 $('#qualityPreset').onchange = () => { syncQualityLock(); applyAutoQualityPreset(); applyScreenParams(); };
+$('#layoutMode').onchange = applyLayoutSettings;
+$('#tileSize').onchange = applyLayoutSettings;
+$('#ytApiKeyIn').onchange = () => {
+  const k = $('#ytApiKeyIn').value.trim();
+  if (k) localStorage.setItem('fr_yt_key', k);
+};
 
 async function populateMicDevices() {
   if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -379,34 +404,32 @@ $$('.tabs-nav button').forEach((btn) => {
 $('#saveProfileBtn').onclick = async () => {
   const name = $('#setName').value.trim() || me.name;
   const status = $('#setStatus').value;
+  const color = $('#setNameColor').value || '#f3f4f6';
+  const avatar = pendingAvatarData || '';
+  const ytKey = $('#ytApiKeyIn').value.trim();
+  if (ytKey) localStorage.setItem('fr_yt_key', ytKey);
+
   const settings = {
     qualityPreset: $('#qualityPreset').value, fps: $('#fps').value, res: $('#res').value,
     bitrate: $('#bitrate').value, codec: $('#codec').value, degrade: $('#degrade').value,
     smoothing: $('#smoothing').value, notifEnabled: $('#notifEnabled').checked,
-    notifVol: $('#notifVol').value, sysaudio: $('#sysaudio').checked, lowBatteryMode: $('#lowBatteryMode').checked
+    notifVol: $('#notifVol').value, sysaudio: $('#sysaudio').checked, lowBatteryMode: $('#lowBatteryMode').checked,
+    layoutMode: $('#layoutMode').value, tileSize: $('#tileSize').value, ytApiKey: ytKey
   };
-  await update(ref(db, `users/${me.uid}`), { name, status, settings });
-  me.name = name; me.status = status; me.settings = settings;
-  if (currentServerId) update(ref(db, `servers/${currentServerId}/members/${me.uid}`), { name });
+  await update(ref(db, `users/${me.uid}`), { name, status, color, avatar, settings });
+  me.name = name; me.status = status; me.color = color; me.avatar = avatar; me.settings = settings;
+  if (currentServerId) update(ref(db, `servers/${currentServerId}/members/${me.uid}`), { name, color });
+  updateMyPeerMeta();
   loadUserSettingsToUI();
-  toast('Settings saved');
+  renderCallUI();
+  toast('Profile & settings saved');
 };
 
 $('#micSelect').onchange = async () => {
   if (!activeCall) return;
-  try {
-    const devId = $('#micSelect').value;
-    const s = await navigator.mediaDevices.getUserMedia({
-      audio: { deviceId: devId ? { exact: devId } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    });
-    if (rawMicMedia) rawMicMedia.getTracks().forEach((t) => t.stop());
-    if (micSourceNode) micSourceNode.disconnect();
-    rawMicMedia = s;
-    micSourceNode = audioCtx.createMediaStreamSource(s);
-    micSourceNode.connect(micGain);
-    hasMic = true;
-    toast('Microphone switched');
-  } catch { toast('Could not switch microphone'); }
+  const ok = await acquireMic($('#micSelect').value);
+  if (ok) toast('Microphone switched');
+  else toast('Could not switch microphone');
 };
 
 /* ---------- SERVERS & CHANNELS ---------- */
@@ -424,15 +447,8 @@ function startServersSubscription() {
 function subscribeServer(serverId) {
   const srv = { id: serverId, meta: { name: 'Server' }, members: {}, channels: {}, unsubs: [] };
   servers.set(serverId, srv);
-  srv.unsubs.push(onValue(ref(db, `servers/${serverId}/meta`), (s) => {
-    if (s.exists()) srv.meta = s.val();
-    renderServerRail();
-    if (currentServerId === serverId) renderChannelSidebar();
-  }));
-  srv.unsubs.push(onValue(ref(db, `servers/${serverId}/members`), (s) => {
-    srv.members = s.val() || {};
-    if (currentServerId === serverId) renderNoteRecipients();
-  }));
+  srv.unsubs.push(onValue(ref(db, `servers/${serverId}/meta`), (s) => { if (s.exists()) srv.meta = s.val(); renderServerRail(); if (currentServerId === serverId) renderChannelSidebar(); }));
+  srv.unsubs.push(onValue(ref(db, `servers/${serverId}/members`), (s) => { srv.members = s.val() || {}; if (currentServerId === serverId) renderNoteRecipients(); }));
   srv.unsubs.push(onValue(ref(db, `servers/${serverId}/channels`), (s) => {
     srv.channels = s.val() || {};
     if (currentServerId === serverId) {
@@ -446,20 +462,15 @@ function subscribeServer(serverId) {
 }
 
 function unsubscribeServer(serverId) {
-  const srv = servers.get(serverId);
-  if (!srv) return;
-  srv.unsubs.forEach((u) => u());
-  servers.delete(serverId);
-  renderServerRail();
+  const srv = servers.get(serverId); if (!srv) return;
+  srv.unsubs.forEach((u) => u()); servers.delete(serverId); renderServerRail();
 }
 
 async function createServerInternal(name) {
   const sid = push(ref(db, 'servers')).key, inviteCode = makeCode(6);
-  const tId = push(ref(db, `servers/${sid}/channels`)).key;
-  const v1 = push(ref(db, `servers/${sid}/channels`)).key;
-  const v2 = push(ref(db, `servers/${sid}/channels`)).key;
+  const tId = push(ref(db, `servers/${sid}/channels`)).key, v1 = push(ref(db, `servers/${sid}/channels`)).key, v2 = push(ref(db, `servers/${sid}/channels`)).key;
   await set(ref(db, `servers/${sid}/meta`), { name, owner: me.uid, inviteCode, createdAt: Date.now() });
-  await set(ref(db, `servers/${sid}/members/${me.uid}`), { name: me.name, role: 'owner', joinedAt: Date.now() });
+  await set(ref(db, `servers/${sid}/members/${me.uid}`), { name: me.name, color: me.color || '#f3f4f6', role: 'owner', joinedAt: Date.now() });
   await set(ref(db, `servers/${sid}/channels/${tId}`), { name: 'general', type: 'text', createdAt: Date.now() });
   await set(ref(db, `servers/${sid}/channels/${v1}`), { name: 'Lounge', type: 'voice', createdAt: Date.now() + 1 });
   await set(ref(db, `servers/${sid}/channels/${v2}`), { name: 'Watch Party', type: 'voice', createdAt: Date.now() + 2 });
@@ -479,10 +490,9 @@ $('#joinServerBtn').onclick = async () => {
   const snap = await get(ref(db, `invites/${code}`));
   if (!snap.exists()) return toast('Invalid invite code');
   const sid = snap.val();
-  await set(ref(db, `servers/${sid}/members/${me.uid}`), { name: me.name, role: 'member', joinedAt: Date.now() });
+  await set(ref(db, `servers/${sid}/members/${me.uid}`), { name: me.name, color: me.color || '#f3f4f6', role: 'member', joinedAt: Date.now() });
   await set(ref(db, `userServers/${me.uid}/${sid}`), true);
-  selectServer(sid);
-  toast('Joined server');
+  selectServer(sid); toast('Joined server');
 };
 
 $('#copyInviteBtn').onclick = () => {
@@ -492,10 +502,8 @@ $('#copyInviteBtn').onclick = () => {
 
 function selectServer(serverId) {
   currentServerId = serverId; currentView = { type: 'text', channelId: null };
-  renderServerRail(); renderChannelSidebar();
-  watchServerVoicePresence(serverId); watchNotesBadge(serverId);
-  const srv = servers.get(serverId);
-  const firstText = srv && Object.entries(srv.channels).find(([, c]) => c.type === 'text');
+  renderServerRail(); renderChannelSidebar(); watchServerVoicePresence(serverId); watchNotesBadge(serverId);
+  const srv = servers.get(serverId), firstText = srv && Object.entries(srv.channels).find(([, c]) => c.type === 'text');
   if (firstText) openTextChannel(firstText[0]);
 }
 
@@ -514,13 +522,10 @@ function renderServerRail() {
 function canManageServer(srv) { return isAdmin || srv?.meta?.owner === me?.uid; }
 
 function renderChannelSidebar() {
-  const srv = servers.get(currentServerId);
-  if (!srv) return;
+  const srv = servers.get(currentServerId); if (!srv) return;
   $('#serverTitle').textContent = srv.meta.name || 'Server';
   const canEdit = canManageServer(srv);
-  $('#addTextChanBtn').hidden = !canEdit;
-  $('#addVoiceChanBtn').hidden = !canEdit;
-
+  $('#addTextChanBtn').hidden = !canEdit; $('#addVoiceChanBtn').hidden = !canEdit;
   const textEl = $('#textChannels'), voiceEl = $('#voiceChannels');
   textEl.innerHTML = ''; voiceEl.innerHTML = '';
 
@@ -546,7 +551,9 @@ function renderChannelSidebar() {
           const row = document.createElement('div');
           row.className = 'voice-occ' + (u.isBot ? ' bot' : '');
           row.innerHTML = '<span class="dot"></span><span></span>';
-          row.querySelector('span:last-child').textContent = u.name + (u.sharing ? ' (Live)' : '');
+          const lbl = row.querySelector('span:last-child');
+          lbl.textContent = u.name + (u.sharing ? ' (Live)' : '');
+          if (u.color) lbl.style.color = u.color;
           list.append(row);
         });
         voiceEl.append(list);
@@ -569,23 +576,19 @@ function applyWorkspaceLayout() {
     callSec.classList.add('full-stage'); callSec.classList.remove('mini-bar');
     body.style.flexDirection = 'row'; mainCol.style.flex = '1';
     ['notesView', 'linksView', 'botsView'].forEach((id) => ($(`#${id}`).hidden = true));
-    $('#toggleSideChatBtn').hidden = false;
-    $('#toggleSideChatBtn').classList.toggle('on', sideChatOpen);
+    $('#toggleSideChatBtn').hidden = false; $('#toggleSideChatBtn').classList.toggle('on', sideChatOpen);
     setTip($('#toggleSideChatBtn'), sideChatOpen ? 'Hide chat' : 'Show chat');
-    chatView.hidden = !sideChatOpen;
-    chatView.classList.toggle('side-drawer', sideChatOpen);
+    chatView.hidden = !sideChatOpen; chatView.classList.toggle('side-drawer', sideChatOpen);
     $('#viewTitle').textContent = `🔊 ${servers.get(activeCall.serverId)?.channels?.[activeCall.channelId]?.name || 'Voice Stage'}`;
   } else {
     callSec.classList.remove('full-stage'); callSec.classList.add('mini-bar');
-    $('#toggleSideChatBtn').hidden = true;
-    chatView.classList.remove('side-drawer');
+    $('#toggleSideChatBtn').hidden = true; chatView.classList.remove('side-drawer');
     if (currentView.type === 'text') {
       body.style.flexDirection = 'column'; mainCol.style.flex = 'none';
       ['notesView', 'linksView', 'botsView'].forEach((id) => ($(`#${id}`).hidden = true));
       chatView.hidden = false;
     } else {
-      body.style.flexDirection = 'row'; mainCol.style.flex = '1';
-      chatView.hidden = true;
+      body.style.flexDirection = 'row'; mainCol.style.flex = '1'; chatView.hidden = true;
     }
   }
   renderChannelSidebar();
@@ -615,13 +618,13 @@ function openTextChannel(channelId) {
   const list = $('#msgList'); list.innerHTML = '';
   const msgQuery = query(ref(db, `servers/${currentServerId}/messages/${channelId}`), limitToLast(80));
   viewUnsubs.push(onChildAdded(msgQuery, (snap) => {
-    const m = snap.val();
-    if (!m) return;
+    const m = snap.val(); if (!m) return;
     const row = document.createElement('div'); row.className = 'msg';
     row.innerHTML = `<div class="av-sm"></div><div class="msg-body"><div class="msg-meta"><strong></strong><time></time></div><div class="msg-text"></div></div>`;
-    row.querySelector('.av-sm').textContent = (m.name || '?')[0].toUpperCase();
-    const meta = row.querySelector('.msg-meta');
-    meta.querySelector('strong').textContent = m.name;
+    renderAvatarEl(row.querySelector('.av-sm'), m.name, m.avatar);
+    const meta = row.querySelector('.msg-meta'), strong = meta.querySelector('strong');
+    strong.textContent = m.name;
+    if (m.color) strong.style.color = m.color;
     if (m.isBot) {
       const tag = document.createElement('span'); tag.className = 'bot-tag'; tag.textContent = 'BOT';
       meta.insertBefore(tag, meta.querySelector('time'));
@@ -640,11 +643,10 @@ function openTextChannel(channelId) {
 $('#chatForm').onsubmit = async (e) => {
   e.preventDefault();
   if (!currentView.channelId) return;
-  const text = $('#chatInput').value.trim();
-  if (!text) return;
+  const text = $('#chatInput').value.trim(); if (!text) return;
   $('#chatInput').value = '';
   await push(ref(db, `servers/${currentServerId}/messages/${currentView.channelId}`), {
-    uid: me.uid, name: me.name, text, ts: Date.now()
+    uid: me.uid, name: me.name, color: me.color || '#f3f4f6', avatar: me.avatar || '', text, ts: Date.now()
   });
   if (text.startsWith('!')) handleBotCommand(text, currentView.channelId);
 };
@@ -652,28 +654,23 @@ $('#chatForm').onsubmit = async (e) => {
 /* ---------- SERVER BOTS ---------- */
 async function postBotMessage(channelId, botName, text, embed = '') {
   await push(ref(db, `servers/${currentServerId}/messages/${channelId}`), {
-    uid: me.uid, name: botName, isBot: true, text, embed: embed || null, ts: Date.now()
+    uid: me.uid, name: botName, isBot: true, color: '#eab308', text, embed: embed || null, ts: Date.now()
   });
 }
 
 async function handleBotCommand(raw, channelId) {
-  const [cmd, ...rest] = raw.slice(1).trim().split(/\s+/);
-  const arg = rest.join(' '), c = (cmd || '').toLowerCase();
-
+  const [cmd, ...rest] = raw.slice(1).trim().split(/\s+/), arg = rest.join(' '), c = (cmd || '').toLowerCase();
   if (c === 'help') {
-    await postBotMessage(channelId, 'ModBot', 'Commands:',
-      '!ping · !poll Question | Opt A | Opt B · !clear\nJockieBot: !play <song or Spotify/YouTube/MP3 URL> · !pause · !skip · !queue · !stop');
+    await postBotMessage(channelId, 'ModBot', 'Commands:', '!ping · !poll Q | A | B · !clear\nMusic: !play <song or URL> · !pause · !skip · !queue · !stop');
   } else if (c === 'ping') {
     await postBotMessage(channelId, 'ModBot', 'Pong!');
   } else if (c === 'poll') {
     const parts = arg.split('|').map((s) => s.trim()).filter(Boolean);
-    if (parts.length < 2) return postBotMessage(channelId, 'ModBot', 'Usage: !poll Question | Option A | Option B');
-    const [q, ...opts] = parts;
-    await postBotMessage(channelId, 'ModBot', `Poll: ${q}`, opts.map((o, i) => `${i + 1}. ${o}`).join('\n'));
+    if (parts.length < 2) return postBotMessage(channelId, 'ModBot', 'Usage: !poll Question | Opt A | Opt B');
+    await postBotMessage(channelId, 'ModBot', `Poll: ${parts[0]}`, parts.slice(1).map((o, i) => `${i + 1}. ${o}`).join('\n'));
   } else if (c === 'clear') {
     if (!canManageServer(servers.get(currentServerId))) return postBotMessage(channelId, 'ModBot', 'Owner or Admin only.');
-    await remove(ref(db, `servers/${currentServerId}/messages/${channelId}`));
-    $('#msgList').innerHTML = '';
+    await remove(ref(db, `servers/${currentServerId}/messages/${channelId}`)); $('#msgList').innerHTML = '';
     await postBotMessage(channelId, 'ModBot', 'Chat cleared.');
   } else if (['play', 'pause', 'skip', 'stop', 'queue'].includes(c)) {
     if (!activeCall) return postBotMessage(channelId, 'JockieBot', 'Join a voice channel first!');
@@ -683,32 +680,21 @@ async function handleBotCommand(raw, channelId) {
         if (jockie.queue[idx]) { playBotTrack(idx); await postBotMessage(channelId, 'JockieBot', `Playing #${arg}: ${jockie.queue[idx].title}`); }
       } else if (arg) {
         const tracks = await resolveBotTracks(arg);
-        if (!tracks.length) return postBotMessage(channelId, 'JockieBot', 'Nothing found. Connect Spotify or paste a valid URL.');
+        if (!tracks.length) return postBotMessage(channelId, 'JockieBot', 'No results. Add a YouTube API Key in Settings or paste a URL.');
         tracks.forEach(queueBotTrack);
-        await postBotMessage(channelId, 'JockieBot', tracks.length > 1 ? `Added ${tracks.length} Spotify tracks to queue.` : `Queued: ${tracks[0].title}`);
-      } else {
-        toggleBotPlay();
-        await postBotMessage(channelId, 'JockieBot', 'Toggled playback.');
-      }
-    } else if (c === 'pause') {
-      pauseBotPlayback();
-      await postBotMessage(channelId, 'JockieBot', 'Paused.');
-    } else if (c === 'skip') {
-      skipBotTrack();
-      await postBotMessage(channelId, 'JockieBot', 'Skipped.');
-    } else if (c === 'stop') {
-      stopBotPlayback();
-      await postBotMessage(channelId, 'JockieBot', 'Stopped.');
-    } else if (c === 'queue') {
-      const qTxt = jockie.queue.length
-        ? jockie.queue.slice(0, 15).map((t, i) => `${i === jockie.idx ? '▶ ' : ''}${i + 1}. ${t.title}`).join('\n')
-        : 'Queue is empty.';
+        await postBotMessage(channelId, 'JockieBot', tracks.length > 1 ? `Queued ${tracks.length} tracks.` : `Queued: ${tracks[0].title}`);
+      } else { toggleBotPlay(); await postBotMessage(channelId, 'JockieBot', 'Toggled playback.'); }
+    } else if (c === 'pause') { pauseBotPlayback(); await postBotMessage(channelId, 'JockieBot', 'Paused.'); }
+    else if (c === 'skip') { skipBotTrack(); await postBotMessage(channelId, 'JockieBot', 'Skipped.'); }
+    else if (c === 'stop') { stopBotPlayback(); await postBotMessage(channelId, 'JockieBot', 'Stopped.'); }
+    else if (c === 'queue') {
+      const qTxt = jockie.queue.length ? jockie.queue.slice(0, 15).map((t, i) => `${i === jockie.idx ? '▶ ' : ''}${i + 1}. ${t.title}`).join('\n') : 'Empty.';
       await postBotMessage(channelId, 'JockieBot', 'Queue', qTxt);
     }
   }
 }
 
-/* ---------- IMPORTANT NOTES ---------- */
+/* ---------- IMPORTANT NOTES & SAVED LINKS ---------- */
 function watchNotesBadge(serverId) {
   onValue(ref(db, `servers/${serverId}/notes`), (snap) => {
     if (currentServerId !== serverId) return;
@@ -716,8 +702,7 @@ function watchNotesBadge(serverId) {
     Object.values(snap.val() || {}).forEach((n) => {
       if ((n.toUid === 'all' || n.toUid === me.uid) && !(n.ackBy && n.ackBy[me.uid]) && n.fromUid !== me.uid) unread++;
     });
-    $('#notesBadge').textContent = unread;
-    $('#notesBadge').hidden = unread === 0;
+    $('#notesBadge').textContent = unread; $('#notesBadge').hidden = unread === 0;
   });
 }
 
@@ -732,12 +717,8 @@ function renderNoteRecipients() {
 }
 
 $('#navNotesBtn').onclick = () => {
-  clearViewListeners();
-  currentView = { type: 'notes', channelId: null };
-  renderNoteRecipients();
-  showMainPane('notesView', 'Important Notes');
-  setMobileTab('main');
-
+  clearViewListeners(); currentView = { type: 'notes', channelId: null };
+  renderNoteRecipients(); showMainPane('notesView', 'Important Notes'); setMobileTab('main');
   let initialLoad = true;
   viewUnsubs.push(onValue(ref(db, `servers/${currentServerId}/notes`), (snap) => {
     const list = $('#notesList'); list.innerHTML = '';
@@ -752,27 +733,19 @@ $('#navNotesBtn').onclick = () => {
       card.querySelector('strong').textContent = n.title;
       card.querySelector('.note').textContent = `from ${n.fromName} → ${n.toName || 'All'}`;
       card.querySelector('div[style*="pre-wrap"]').textContent = n.body;
-
       const actions = card.querySelector('.row:last-child');
       if (!acked && n.fromUid !== me.uid) {
-        const ackBtn = document.createElement('button');
-        ackBtn.className = 'btn sm main'; ackBtn.textContent = 'Acknowledge';
+        const ackBtn = document.createElement('button'); ackBtn.className = 'btn sm main'; ackBtn.textContent = 'Acknowledge';
         ackBtn.onclick = () => set(ref(db, `servers/${currentServerId}/notes/${nid}/ackBy/${me.uid}`), true);
         actions.append(ackBtn);
-      } else if (acked) {
-        const done = document.createElement('span'); done.className = 'note'; done.style.margin = '0'; done.textContent = 'Seen';
-        actions.append(done);
-      }
+      } else if (acked) { const d = document.createElement('span'); d.className = 'note'; d.style.margin = '0'; d.textContent = 'Seen'; actions.append(d); }
       if (n.fromUid === me.uid || canManageServer(servers.get(currentServerId))) {
         const del = document.createElement('button'); del.className = 'btn sm danger'; del.textContent = 'Delete';
-        del.onclick = () => remove(ref(db, `servers/${currentServerId}/notes/${nid}`));
-        actions.append(del);
+        del.onclick = () => remove(ref(db, `servers/${currentServerId}/notes/${nid}`)); actions.append(del);
       }
       list.append(card);
     });
-    if (!initialLoad && entries.some(([, n]) => (n.toUid === 'all' || n.toUid === me.uid) && n.fromUid !== me.uid && !(n.ackBy && n.ackBy[me.uid]))) {
-      playNotif('note');
-    }
+    if (!initialLoad && entries.some(([, n]) => (n.toUid === 'all' || n.toUid === me.uid) && n.fromUid !== me.uid && !(n.ackBy && n.ackBy[me.uid]))) playNotif('note');
     initialLoad = false;
   }));
 };
@@ -784,11 +757,9 @@ $('#noteForm').onsubmit = async (e) => {
     toName: $('#noteTarget').selectedOptions[0].textContent,
     priority: $('#notePriority').value, title: $('#noteTitle').value.trim(), body: $('#noteBody').value.trim(), ts: Date.now()
   });
-  e.target.reset();
-  toast('Note sent');
+  e.target.reset(); toast('Note sent');
 };
 
-/* ---------- SAVED LINKS ---------- */
 let cachedLinks = [];
 function renderLinksList() {
   const list = $('#linksList'), q = $('#linkSearch').value.trim().toLowerCase();
@@ -803,70 +774,51 @@ function renderLinksList() {
   items.forEach(([lid, l]) => {
     const row = document.createElement('div'); row.className = 'item-row';
     row.innerHTML = `<div style="min-width:0;flex:1"><div class="row" style="margin-bottom:3px;flex-wrap:wrap"><span class="tag"></span><strong></strong><span class="note" style="margin:0"></span></div><a target="_blank" rel="noopener noreferrer"></a><div class="note" style="margin-top:2px"></div></div><div class="row"></div>`;
-    row.querySelector('.tag').textContent = l.category;
-    row.querySelector('strong').textContent = l.title;
+    row.querySelector('.tag').textContent = l.category; row.querySelector('strong').textContent = l.title;
     row.querySelector('.note').textContent = `by ${l.author || 'Member'}`;
     const a = row.querySelector('a'); a.href = l.url; a.textContent = l.url;
     row.querySelectorAll('.note')[1].textContent = l.note || '';
-
     const acts = row.querySelector('.row:last-child');
     if (activeCall) {
       const wb = document.createElement('button'); wb.className = 'btn sm'; wb.textContent = 'Watch';
-      wb.onclick = () => loadWatchTogetherUrl(l.url);
-      acts.append(wb);
+      wb.onclick = () => loadWatchTogetherUrl(l.url); acts.append(wb);
     }
     if (l.uid === me.uid || canManageServer(servers.get(currentServerId))) {
       const del = document.createElement('button'); del.className = 'btn sm danger'; del.textContent = 'Delete';
-      del.onclick = () => remove(ref(db, `servers/${currentServerId}/links/${lid}`));
-      acts.append(del);
+      del.onclick = () => remove(ref(db, `servers/${currentServerId}/links/${lid}`)); acts.append(del);
     }
     list.append(row);
   });
 }
 
 $('#navLinksBtn').onclick = () => {
-  clearViewListeners();
-  currentView = { type: 'links', channelId: null };
-  showMainPane('linksView', 'Saved Links');
-  setMobileTab('main');
-  viewUnsubs.push(onValue(ref(db, `servers/${currentServerId}/links`), (snap) => {
-    cachedLinks = Object.entries(snap.val() || {});
-    renderLinksList();
-  }));
+  clearViewListeners(); currentView = { type: 'links', channelId: null };
+  showMainPane('linksView', 'Saved Links'); setMobileTab('main');
+  viewUnsubs.push(onValue(ref(db, `servers/${currentServerId}/links`), (snap) => { cachedLinks = Object.entries(snap.val() || {}); renderLinksList(); }));
 };
-$('#linkSearch').oninput = renderLinksList;
-$('#linkFilterCat').onchange = renderLinksList;
-$('#linkSort').onchange = renderLinksList;
+$('#linkSearch').oninput = renderLinksList; $('#linkFilterCat').onchange = renderLinksList; $('#linkSort').onchange = renderLinksList;
 $('#linkForm').onsubmit = async (e) => {
   e.preventDefault();
   await push(ref(db, `servers/${currentServerId}/links`), {
     uid: me.uid, author: me.name, title: $('#linkTitle').value.trim(),
     url: $('#linkUrl').value.trim(), category: $('#linkCat').value, note: $('#linkNote').value.trim(), ts: Date.now()
   });
-  e.target.reset();
-  toast('Link saved');
+  e.target.reset(); toast('Link saved');
 };
-$('#navBotsBtn').onclick = () => {
-  clearViewListeners();
-  currentView = { type: 'bots', channelId: null };
-  showMainPane('botsView', 'Music & Bots');
-  setMobileTab('main');
-};
+$('#navBotsBtn').onclick = () => { clearViewListeners(); currentView = { type: 'bots', channelId: null }; showMainPane('botsView', 'Music & Bots'); setMobileTab('main'); };
 
 /* ---------- VOICE PRESENCE & AUTO-RECONNECT ---------- */
 function watchServerVoicePresence(serverId) {
-  const srv = servers.get(serverId);
-  if (!srv) return;
+  const srv = servers.get(serverId); if (!srv) return;
   Object.keys(srv.channels || {}).forEach((cid) => {
     if (srv.channels[cid].type !== 'voice') return;
     onValue(ref(db, `servers/${serverId}/voice/${cid}/peers`), (snap) => {
-      const m = new Map();
-      Object.entries(snap.val() || {}).forEach(([uid, u]) => m.set(uid, u));
+      const m = new Map(); Object.entries(snap.val() || {}).forEach(([uid, u]) => m.set(uid, u));
       voiceOccupancy.set(cid, m); renderChannelSidebar();
     });
     onValue(ref(db, `servers/${serverId}/bot/${cid}`), (snap) => {
       const b = snap.val(), occ = voiceOccupancy.get(cid) || new Map();
-      if (b && b.active) occ.set('__bot__', { name: `JockieBot${b.trackTitle ? ' · ' + b.trackTitle : ''}`, isBot: true });
+      if (b && b.active) occ.set('__bot__', { name: `JockieBot${b.trackTitle ? ' · ' + b.trackTitle : ''}`, isBot: true, color: '#eab308' });
       else occ.delete('__bot__');
       voiceOccupancy.set(cid, occ); renderChannelSidebar();
     });
@@ -878,22 +830,43 @@ onValue(ref(db, '.info/connected'), (snap) => {
   const connected = !!snap.val();
   if (!connInitialized) { connInitialized = true; return; }
   if (!connected) {
-    if (activeCall) {
-      $('#reconnectBar').hidden = false; $('#reconnectText').textContent = 'Connection lost. Reconnecting…'; $('#rejoinCallBtn').hidden = false;
-    }
+    if (activeCall) { $('#reconnectBar').hidden = false; $('#reconnectText').textContent = 'Connection lost. Reconnecting…'; $('#rejoinCallBtn').hidden = false; }
   } else {
     $('#reconnectBar').hidden = true; $('#rejoinCallBtn').hidden = true;
     if (activeCall && me) { toast('Reconnected — rejoining call'); joinVoice(activeCall.serverId, activeCall.channelId, true); }
   }
 });
-window.addEventListener('offline', () => {
-  if (activeCall) { $('#reconnectBar').hidden = false; $('#reconnectText').textContent = 'Offline. Waiting for network…'; $('#rejoinCallBtn').hidden = false; }
-});
+window.addEventListener('offline', () => { if (activeCall) { $('#reconnectBar').hidden = false; $('#reconnectText').textContent = 'Offline…'; $('#rejoinCallBtn').hidden = false; } });
 window.addEventListener('online', () => { if (activeCall && me) joinVoice(activeCall.serverId, activeCall.channelId, true); });
 $('#rejoinCallBtn').onclick = () => { const t = activeCall || lastCall; if (t) joinVoice(t.serverId, t.channelId, true); };
 $('#quickRejoinBtn').onclick = () => { if (lastCall) joinVoice(lastCall.serverId, lastCall.channelId, true); };
 
-/* ---------- AUDIO GRAPH ---------- */
+/* ---------- BRAVE-SAFE AUDIO GRAPH & SPEAKING VAD ---------- */
+async function acquireMic(deviceId = '') {
+  if (!navigator.mediaDevices?.getUserMedia) return false;
+  let stream = null;
+  const attempts = [
+    { audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+    { audio: deviceId ? { deviceId: { exact: deviceId } } : true },
+    { audio: true }
+  ];
+  for (const constraints of attempts) {
+    try { stream = await navigator.mediaDevices.getUserMedia(constraints); break; } catch {}
+  }
+  if (!stream) return false;
+  if (rawMicMedia) rawMicMedia.getTracks().forEach((t) => t.stop());
+  if (micSourceNode) micSourceNode.disconnect();
+  rawMicMedia = stream;
+  micSourceNode = audioCtx.createMediaStreamSource(stream);
+  micSourceNode.connect(micGain);
+  localAnalyser = audioCtx.createAnalyser();
+  localAnalyser.fftSize = 256;
+  micSourceNode.connect(localAnalyser);
+  hasMic = true;
+  micGain.gain.value = micOn ? 1 : 0;
+  return true;
+}
+
 async function ensureAudioGraph() {
   if (!audioCtx) {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
@@ -905,18 +878,50 @@ async function ensureAudioGraph() {
     micStream.addTrack(micTrack);
   }
   if (audioCtx.state === 'suspended') await audioCtx.resume();
-  if (!rawMicMedia && navigator.mediaDevices?.getUserMedia) {
-    try {
-      const devId = $('#micSelect').value;
-      rawMicMedia = await navigator.mediaDevices.getUserMedia({
-        audio: { deviceId: devId ? { exact: devId } : undefined, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      });
-      micSourceNode = audioCtx.createMediaStreamSource(rawMicMedia);
-      micSourceNode.connect(micGain);
-      hasMic = true; micGain.gain.value = micOn ? 1 : 0;
-    } catch { hasMic = false; toast('Microphone unavailable — joined as listener.'); }
+  if (!rawMicMedia) {
+    const ok = await acquireMic($('#micSelect').value);
+    if (!ok) { hasMic = false; toast('Mic blocked or missing — click Mute/Unmute after allowing mic.'); }
   }
 }
+
+function attachRemoteAnalyser(uid, stream) {
+  if (!audioCtx || !stream.getAudioTracks().length) return;
+  try {
+    const src = audioCtx.createMediaStreamSource(stream);
+    const an = audioCtx.createAnalyser();
+    an.fftSize = 256;
+    src.connect(an);
+    peerAnalysers.set(uid, an);
+  } catch {}
+}
+
+function startVadLoop() {
+  if (vadTimer) clearInterval(vadTimer);
+  const buf = new Uint8Array(128);
+  const calcVol = (an) => {
+    an.getByteTimeDomainData(buf);
+    let max = 0;
+    for (let i = 0; i < buf.length; i++) { const d = Math.abs(buf[i] - 128); if (d > max) max = d; }
+    return max;
+  };
+  vadTimer = setInterval(() => {
+    if (!activeCall || (document.hidden && $('#lowBatteryMode').checked)) return;
+    if (me && tiles.has(me.uid)) {
+      const speaking = hasMic && micOn && localAnalyser && calcVol(localAnalyser) > 6;
+      tiles.get(me.uid).classList.toggle('speaking', !!speaking);
+    }
+    peerAnalysers.forEach((an, uid) => {
+      const tile = tiles.get(uid);
+      if (tile) tile.classList.toggle('speaking', calcVol(an) > 6);
+    });
+  }, 120);
+}
+
+$('#unlockAudioBtn').onclick = () => {
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  $$('#participantsRow video').forEach((v) => { if (!v.muted) v.play().catch(() => {}); });
+  $('#audioUnlockBar').hidden = true;
+};
 
 /* ---------- JOIN / LEAVE VOICE ---------- */
 async function joinVoice(serverId, channelId, isReconnect = false) {
@@ -939,7 +944,10 @@ async function joinVoice(serverId, channelId, isReconnect = false) {
     return toast(`Voice channel is full (${MAX_VOICE_PEERS} max).`);
   }
 
-  await set(myPeerRef, { name: me.name, muted: !hasMic || !micOn, cam: !!camTrack, sharing: !!screenStream, watching: watchingUid || null, joinedAt: Date.now() });
+  await set(myPeerRef, {
+    name: me.name, color: me.color || '#f3f4f6', avatar: me.avatar || '',
+    muted: !hasMic || !micOn, cam: !!camTrack, sharing: !!screenStream, watching: watchingUid || null, joinedAt: Date.now()
+  });
   onDisconnect(myPeerRef).remove();
   onDisconnect(mySigRef).remove();
   const initialUids = new Set(Object.keys(snap.val() || {}));
@@ -967,7 +975,8 @@ async function joinVoice(serverId, channelId, isReconnect = false) {
     const wasW = p.watching === me.uid, nowW = val.watching === me.uid;
     if (!wasW && nowW && screenStream) { playNotif('watchStart'); toast(`${val.name} is watching your screen`); }
     else if (wasW && !nowW && screenStream) { playNotif('watchStop'); toast(`${val.name} stopped watching your screen`); }
-    p.watching = val.watching || null; p.remoteMuted = !!val.muted; p.name = val.name || p.name;
+    p.watching = val.watching || null; p.remoteMuted = !!val.muted;
+    p.name = val.name || p.name; p.color = val.color || '#f3f4f6'; p.avatar = val.avatar || '';
     renderCallUI();
   }));
   voiceUnsubs.push(onChildRemoved(peersRef, (s) => {
@@ -982,17 +991,18 @@ async function joinVoice(serverId, channelId, isReconnect = false) {
   botUnsub = onValue(ref(db, `servers/${serverId}/bot/${channelId}`), (s) => renderBotPresence(s.val()));
 
   if (!isReconnect) playNotif('join');
-  applyAutoQualityPreset(); startStatsLoop(); updateCallButtons(); renderCallUI(); renderChannelSidebar();
+  applyAutoQualityPreset(); startStatsLoop(); startVadLoop(); updateCallButtons(); renderCallUI(); renderChannelSidebar();
 }
 
 async function disconnectVoice(userInitiated = true) {
-  stopScreen(); clearWatchLocal();
+  stopScreen(); clearWatchLocal(); closeYtPanel(false);
   if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+  if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
   voiceUnsubs.forEach((u) => u()); voiceUnsubs.length = 0;
   if (watchUnsub) { watchUnsub(); watchUnsub = null; }
   if (botUnsub) { botUnsub(); botUnsub = null; }
   for (const uid of [...rtcPeers.keys()]) closeRtcPeer(uid);
-  pendingSignals.clear();
+  pendingSignals.clear(); peerAnalysers.clear();
 
   if (activeCall && me) {
     const { serverId, channelId } = activeCall;
@@ -1003,10 +1013,9 @@ async function disconnectVoice(userInitiated = true) {
   }
   if (userInitiated) {
     activeCall = null; stageFocused = false;
-    $('#reconnectBar').hidden = true; $('#quickRejoinBtn').hidden = !lastCall;
-    playNotif('leave');
+    $('#reconnectBar').hidden = true; $('#quickRejoinBtn').hidden = !lastCall; playNotif('leave');
   }
-  $('#callSection').hidden = true;
+  $('#callSection').hidden = true; $('#audioUnlockBar').hidden = true;
   if (currentView.type === 'links') renderLinksList();
   applyWorkspaceLayout();
 }
@@ -1016,6 +1025,7 @@ $('#miniLeaveBtn').onclick = () => disconnectVoice(true);
 function updateMyPeerMeta() {
   if (!activeCall || !me) return;
   update(ref(db, `servers/${activeCall.serverId}/voice/${activeCall.channelId}/peers/${me.uid}`), {
+    name: me.name, color: me.color || '#f3f4f6', avatar: me.avatar || '',
     muted: !hasMic || !micOn, cam: !!camTrack, sharing: !!screenStream, watching: watchingUid || null
   }).catch(() => {});
 }
@@ -1031,19 +1041,19 @@ function sendSignal(to, data) {
 function createRtcPeer(uid, name, meta = {}) {
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   const p = {
-    id: uid, name, pc, polite: me.uid < uid, making: false, ignore: false,
+    id: uid, name, color: meta.color || '#f3f4f6', avatar: meta.avatar || '',
+    pc, polite: me.uid < uid, making: false, ignore: false,
     streams: new Map(), screenId: null, screenSenders: [], camSender: null,
     watching: meta.watching || null, remoteMuted: !!meta.muted, prevBytes: 0, chain: Promise.resolve()
   };
   rtcPeers.set(uid, p);
   pc.onicecandidate = (e) => { if (e.candidate) sendSignal(uid, { candidate: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate }); };
-  pc.onnegotiationneeded = async () => {
-    try { p.making = true; await setLocalSdp(p); } catch (e) { console.error(e); } finally { p.making = false; }
-  };
+  pc.onnegotiationneeded = async () => { try { p.making = true; await setLocalSdp(p); } catch {} finally { p.making = false; } };
   pc.ontrack = (e) => {
     const s = e.streams[0]; if (!s) return;
     p.streams.set(s.id, s); s.onremovetrack = s.onaddtrack = renderCallUI; e.track.onmute = e.track.onunmute = renderCallUI;
     if (e.track.kind === 'video') applyReceiverSmoothing(e.receiver);
+    if (e.track.kind === 'audio') attachRemoteAnalyser(uid, s);
     renderCallUI();
   };
   pc.onconnectionstatechange = () => {
@@ -1070,12 +1080,13 @@ async function handleSignal(from, data) {
     } else if (data.candidate) {
       try { await pc.addIceCandidate(data.candidate); } catch (e) { if (!p.ignore) throw e; }
     }
-  } catch (e) { console.error(e); }
+  } catch {}
 }
 
 function closeRtcPeer(uid) {
   const p = rtcPeers.get(uid); if (!p) return;
-  p.pc.close(); rtcPeers.delete(uid); tiles.get(uid)?.remove(); tiles.delete(uid); renderCallUI();
+  p.pc.close(); rtcPeers.delete(uid); peerAnalysers.delete(uid);
+  tiles.get(uid)?.remove(); tiles.delete(uid); renderCallUI();
 }
 
 function applyAutoQualityPreset() {
@@ -1096,9 +1107,7 @@ function applyReceiverSmoothing(receiver) {
     else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = ms / 1000;
   } catch {}
 }
-function applyAllReceiverSmoothing() {
-  rtcPeers.forEach((p) => p.pc.getReceivers().forEach((r) => { if (r.track?.kind === 'video') applyReceiverSmoothing(r); }));
-}
+function applyAllReceiverSmoothing() { rtcPeers.forEach((p) => p.pc.getReceivers().forEach((r) => { if (r.track?.kind === 'video') applyReceiverSmoothing(r); })); }
 
 function tuneSdp(sdp) {
   const kbps = (+$('#bitrate').value || 10) * 1000, startKbps = Math.min(kbps, 8000), minKbps = Math.min(kbps, 2500);
@@ -1129,10 +1138,7 @@ async function applyAudioParams() {
   for (const p of rtcPeers.values()) {
     const s = p.pc.getSenders().find((x) => x.track === micTrack);
     if (!s) continue;
-    try {
-      const prm = s.getParameters(); if (!prm.encodings?.length) prm.encodings = [{}];
-      prm.encodings[0].maxBitrate = 128000; await s.setParameters(prm);
-    } catch {}
+    try { const prm = s.getParameters(); if (!prm.encodings?.length) prm.encodings = [{}]; prm.encodings[0].maxBitrate = 128000; await s.setParameters(prm); } catch {}
   }
 }
 
@@ -1162,8 +1168,7 @@ async function applyScreenParams() {
     try {
       const prm = s.getParameters(); if (!prm.encodings?.length) prm.encodings = [{}];
       Object.assign(prm.encodings[0], { maxBitrate: br, maxFramerate: fps, scaleResolutionDownBy: 1.0, priority: 'high', networkPriority: 'high' });
-      prm.degradationPreference = degrade;
-      await s.setParameters(prm);
+      prm.degradationPreference = degrade; await s.setParameters(prm);
     } catch {}
   }
 }
@@ -1172,8 +1177,7 @@ function getDisplaySource() {
   const fps = +$('#fps').value || 60, h = +$('#res').value, video = { frameRate: { ideal: fps, max: fps } };
   if (h) video.height = { ideal: h };
   return navigator.mediaDevices.getDisplayMedia({
-    video,
-    audio: $('#sysaudio').checked ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+    video, audio: $('#sysaudio').checked ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
     selfBrowserSurface: 'exclude', surfaceSwitching: 'include', systemAudio: 'include', monitorTypeSurfaces: 'include'
   });
 }
@@ -1182,24 +1186,19 @@ async function startScreen() {
   if (!activeCall) return toast('Join a voice channel first');
   if (!navigator.mediaDevices?.getDisplayMedia) return toast('Screen share unsupported on this browser');
   applyAutoQualityPreset();
-  try { screenStream = await getDisplaySource(); }
-  catch (e) { screenStream = null; if (e.name !== 'NotAllowedError') toast('Could not start screen share'); return; }
-  const vt = screenStream.getVideoTracks()[0];
-  vt.contentHint = 'motion'; vt.onended = stopScreen;
+  try { screenStream = await getDisplaySource(); } catch (e) { screenStream = null; if (e.name !== 'NotAllowedError') toast('Could not start screen share'); return; }
+  const vt = screenStream.getVideoTracks()[0]; vt.contentHint = 'motion'; vt.onended = stopScreen;
   rtcPeers.forEach((p) => sendSignal(p.id, { meta: { screen: screenStream.id } }));
   rtcPeers.forEach(addScreenToPeer);
   [300, 1200, 3000].forEach((ms) => setTimeout(applyScreenParams, ms));
-  stageSel = 'me'; setStageFocus(true); setMobileTab('call');
+  stageSel = 'me'; closeYtPanel(false); setStageFocus(true); setMobileTab('call');
   updateMyPeerMeta(); updateCallButtons(); renderCallUI();
 }
 
 function stopScreen() {
   if (!screenStream) return;
   screenStream.getTracks().forEach((t) => t.stop());
-  rtcPeers.forEach((p) => {
-    p.screenSenders.forEach((s) => { try { p.pc.removeTrack(s); } catch {} });
-    p.screenSenders = []; sendSignal(p.id, { meta: { screen: null } });
-  });
+  rtcPeers.forEach((p) => { p.screenSenders.forEach((s) => { try { p.pc.removeTrack(s); } catch {} }); p.screenSenders = []; sendSignal(p.id, { meta: { screen: null } }); });
   screenStream = null; if (stageSel === 'me') stageSel = null;
   updateMyPeerMeta(); updateCallButtons(); renderCallUI();
 }
@@ -1207,8 +1206,7 @@ function stopScreen() {
 async function switchSource() {
   if (!screenStream) return;
   let ns; try { ns = await getDisplaySource(); } catch { return; }
-  const ovt = screenStream.getVideoTracks()[0], oat = screenStream.getAudioTracks()[0];
-  const nvt = ns.getVideoTracks()[0], nat = ns.getAudioTracks()[0];
+  const ovt = screenStream.getVideoTracks()[0], oat = screenStream.getAudioTracks()[0], nvt = ns.getVideoTracks()[0], nat = ns.getAudioTracks()[0];
   nvt.contentHint = 'motion'; nvt.onended = stopScreen; if (ovt) ovt.onended = null;
   screenStream.addTrack(nvt); if (ovt) { screenStream.removeTrack(ovt); ovt.stop(); }
   if (nat) screenStream.addTrack(nat);
@@ -1223,10 +1221,18 @@ async function switchSource() {
   renderCallUI();
 }
 
-/* ---------- MIC & CAMERA ---------- */
-function toggleMic() {
-  if (!hasMic) return toast('No microphone available');
-  micOn = !micOn; if (micGain) micGain.gain.value = micOn ? 1 : 0;
+/* ---------- MIC & CAMERA (BRAVE RETRY FIX) ---------- */
+async function toggleMic() {
+  if (!hasMic) {
+    await ensureAudioGraph();
+    const ok = await acquireMic($('#micSelect').value);
+    if (!ok) return toast('Allow microphone permission in browser site settings');
+    micOn = true;
+    toast('Microphone connected');
+  } else {
+    micOn = !micOn;
+    if (micGain) micGain.gain.value = micOn ? 1 : 0;
+  }
   updateMyPeerMeta(); updateCallButtons(); renderCallUI();
 }
 
@@ -1257,29 +1263,34 @@ function tileFor(uid, local, isBot = false) {
   let el = tiles.get(uid);
   if (!el) {
     el = document.createElement('div'); el.className = 'tile' + (isBot ? ' bot novid' : '');
-    el.innerHTML = '<video autoplay playsinline></video><div class="av"></div><span class="nm"></span>';
+    el.innerHTML = '<video autoplay playsinline></video><div class="av"><div class="av-circle"></div></div><span class="nm"></span>';
     $('#participantsRow').append(el); tiles.set(uid, el);
     if (local) $('#participantsRow').prepend(el);
   }
   return el;
 }
 
-function updateTile(uid, name, stream, local, mutedFlag) {
+function updateTile(uid, name, stream, local, mutedFlag, color, avatar) {
   const el = tileFor(uid, local), v = el.querySelector('video');
   if (v.srcObject !== stream) v.srcObject = stream || null;
-  v.muted = !!local; if (stream && v.paused) v.play().catch(() => {});
-  el.querySelector('.nm').textContent = name + (local ? ' (you)' : '');
-  el.querySelector('.av').textContent = (name || '?')[0].toUpperCase();
+  v.muted = !!local;
+  if (stream && v.paused) {
+    v.play().catch(() => { if (!local) $('#audioUnlockBar').hidden = false; });
+  }
+  const nmEl = el.querySelector('.nm');
+  nmEl.textContent = name + (local ? ' (you)' : '');
+  nmEl.style.color = color || '#f3f4f6';
+  renderAvatarEl(el.querySelector('.av-circle'), name, avatar);
   const hasVid = !!stream && stream.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted && t.enabled);
   el.classList.toggle('novid', !hasVid); el.classList.toggle('muted', !!mutedFlag);
 }
 
 function renderCallUI() {
   if (!activeCall) return;
-  updateTile(me.uid, me.name, micStream, true, !hasMic || !micOn);
+  updateTile(me.uid, me.name, micStream, true, !hasMic || !micOn, me.color, me.avatar);
   rtcPeers.forEach((p) => {
     const s = [...p.streams.values()].find((x) => x.id !== p.screenId);
-    updateTile(p.id, p.name, s, false, p.remoteMuted);
+    updateTile(p.id, p.name, s, false, p.remoteMuted, p.color, p.avatar);
   });
   const list = sharers();
   if (!list.find((x) => x.key === stageSel)) stageSel = list.length ? list[list.length - 1].key : null;
@@ -1289,14 +1300,15 @@ function renderCallUI() {
   if (newWatching !== watchingUid) { watchingUid = newWatching; updateMyPeerMeta(); }
 
   const watchActive = !!(watchState && watchState.url), v = $('#stageVideo');
-  v.hidden = watchActive || !cur; $('#emptyStage').hidden = watchActive || !!cur;
-  if (!watchActive && cur) {
+  v.hidden = ytPanelOpen || watchActive || !cur;
+  $('#emptyStage').hidden = ytPanelOpen || watchActive || !!cur;
+  if (!ytPanelOpen && !watchActive && cur) {
     if (v.srcObject !== cur.stream) v.srcObject = cur.stream;
     v.muted = !!cur.local; v.play().catch(() => {});
   } else v.srcObject = null;
 
   const tabs = $('#tabs'); tabs.innerHTML = '';
-  if (list.length > 1 && !watchActive) {
+  if (list.length > 1 && !watchActive && !ytPanelOpen) {
     list.forEach((x) => {
       const b = document.createElement('button');
       b.textContent = x.local ? 'Your screen' : `${x.name}'s screen`;
@@ -1310,25 +1322,16 @@ function renderCallUI() {
 function updateCallButtons() {
   const muted = !hasMic || !micOn;
   ['#micBtn', '#miniMuteBtn', '#fsMuteBtn'].forEach((id) => {
-    const el = $(id);
-    el.classList.toggle('off', muted);
-    setTip(el, muted ? 'Unmute' : 'Mute');
+    const el = $(id); el.classList.toggle('off', muted); setTip(el, muted ? 'Unmute' : 'Mute');
   });
-
   ['#camBtn', '#fsCamBtn'].forEach((id) => {
-    const el = $(id);
-    el.classList.toggle('on', !!camTrack);
-    setTip(el, camTrack ? 'Camera off' : 'Camera');
+    const el = $(id); el.classList.toggle('on', !!camTrack); setTip(el, camTrack ? 'Camera off' : 'Camera');
   });
-
   ['#shareBtn', '#fsShareBtn'].forEach((id) => {
-    const el = $(id);
-    el.classList.toggle('on', !!screenStream);
-    setTip(el, screenStream ? 'Stop sharing' : 'Share screen');
+    const el = $(id); el.classList.toggle('on', !!screenStream); setTip(el, screenStream ? 'Stop sharing' : 'Share screen');
   });
-
   $('#switchBtn').hidden = !screenStream;
-  $('#ytOpenBtn').classList.toggle('on', watchState?.mode === 'youtube');
+  $('#ytOpenBtn').classList.toggle('on', ytPanelOpen || watchState?.mode === 'youtube');
   $('#watchOpenBtn').classList.toggle('on', !!(watchState && watchState.mode !== 'youtube'));
   $('#musicBtn').classList.toggle('on', jockie.active);
 }
@@ -1337,18 +1340,13 @@ async function toggleFullscreen() {
   const wrap = $('#stageWrap');
   try {
     if (document.fullscreenElement || document.webkitFullscreenElement) {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      if (document.exitFullscreen) await document.exitFullscreen(); else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
     } else {
-      if (wrap.requestFullscreen) await wrap.requestFullscreen();
-      else if (wrap.webkitRequestFullscreen) wrap.webkitRequestFullscreen();
+      if (wrap.requestFullscreen) await wrap.requestFullscreen(); else if (wrap.webkitRequestFullscreen) wrap.webkitRequestFullscreen();
     }
   } catch {}
 }
-const onFsChange = () => {
-  const inFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
-  setTip($('#fsBtn'), inFs ? 'Exit fullscreen' : 'Fullscreen');
-};
+const onFsChange = () => setTip($('#fsBtn'), (document.fullscreenElement || document.webkitFullscreenElement) ? 'Exit fullscreen' : 'Fullscreen');
 document.addEventListener('fullscreenchange', onFsChange);
 document.addEventListener('webkitfullscreenchange', onFsChange);
 $('#fsBtn').onclick = toggleFullscreen; $('#fsExitBtn').onclick = toggleFullscreen;
@@ -1370,19 +1368,17 @@ function startStatsLoop() {
     const out = $('#stats');
     if (!activeCall || (document.hidden && $('#lowBatteryMode').checked)) return;
     const cur = sharers().find((x) => x.key === stageSel);
-    if (!cur || (watchState && watchState.url)) { out.textContent = ''; return; }
+    if (!cur || ytPanelOpen || (watchState && watchState.url)) { out.textContent = ''; return; }
     try {
       if (cur.local) {
         const vt = screenStream.getVideoTracks()[0], st = vt.getSettings();
         const first = [...rtcPeers.values()].find((p) => p.screenSenders.some((s) => s.track?.kind === 'video'));
-        if (!first) { out.textContent = `${Math.round(st.frameRate || 0)} fps · ${st.width}×${st.height} · waiting`; return; }
+        if (!first) { out.textContent = `${Math.round(st.frameRate || 0)} fps · ${st.width}×${st.height}`; return; }
         const sender = first.screenSenders.find((s) => s.track?.kind === 'video');
         const rep = [...(await sender.getStats()).values()].find((r) => r.type === 'outbound-rtp' && r.kind === 'video');
         if (!rep) return;
         const mbps = first.prevBytes ? ((rep.bytesSent - first.prevBytes) * 8) / 1e6 : 0; first.prevBytes = rep.bytesSent;
-        if ($('#qualityPreset').value === 'auto' && rep.qualityLimitationReason === 'cpu' && +$('#fps').value > 60) {
-          $('#fps').value = '60'; applyScreenParams();
-        }
+        if ($('#qualityPreset').value === 'auto' && rep.qualityLimitationReason === 'cpu' && +$('#fps').value > 60) { $('#fps').value = '60'; applyScreenParams(); }
         out.textContent = `${Math.round(rep.framesPerSecond || 0)} fps · ${rep.frameWidth || st.width}×${rep.frameHeight || st.height} · ${mbps.toFixed(1)} Mbps`;
       } else {
         const vt = cur.stream.getVideoTracks()[0]; if (!vt) return;
@@ -1395,7 +1391,100 @@ function startStatsLoop() {
   }, 1500);
 }
 
-/* ---------- WATCH TOGETHER & YOUTUBE WINDOW ---------- */
+/* ---------- DISCORD-LIKE YOUTUBE ACTIVITY (HOME, SEARCH, SOLO & TOGETHER) ---------- */
+function openYtPanel() {
+  if (!activeCall) return toast('Join a voice channel first');
+  ytPanelOpen = true;
+  $('#ytPanel').hidden = false;
+  setStageFocus(true); setMobileTab('call');
+  updateCallButtons(); renderCallUI();
+  if (!ytHomeLoaded) loadYtHome();
+}
+
+function closeYtPanel(reRender = true) {
+  ytPanelOpen = false;
+  $('#ytPanel').hidden = true;
+  if (!ytSyncMode) { $('#ytPlayerWrap').hidden = true; $('#ytPlayerFrame').src = 'about:blank'; ytSoloUrl = ''; }
+  if (reRender) { updateCallButtons(); renderCallUI(); }
+}
+
+async function fetchYtVideos(endpoint) {
+  const key = getYtApiKey();
+  const grid = $('#ytResultsGrid'), hint = $('#ytHint');
+  if (!key) {
+    hint.textContent = 'Add your YouTube Data API v3 Key in Settings -> Stage & API to browse Home & Search (or paste any YouTube URL above).';
+    grid.innerHTML = '';
+    return;
+  }
+  hint.textContent = 'Loading YouTube…';
+  try {
+    const res = await fetch(`https://www.googleapis.com/youtube/v3/${endpoint}&key=${encodeURIComponent(key)}`);
+    const data = await res.json();
+    if (data.error) { hint.textContent = `YouTube API: ${data.error.message}`; return; }
+    const items = data.items || [];
+    hint.textContent = items.length ? '' : 'No videos found.';
+    grid.innerHTML = '';
+    items.forEach((it) => {
+      const vid = typeof it.id === 'string' ? it.id : it.id?.videoId;
+      if (!vid || !it.snippet) return;
+      const card = document.createElement('button');
+      card.className = 'yt-card';
+      const thumb = it.snippet.thumbnails?.medium?.url || it.snippet.thumbnails?.default?.url || '';
+      card.innerHTML = `<img loading="lazy" alt=""><div class="yt-card-info"><div class="yt-card-title"></div><div class="yt-card-ch"></div></div>`;
+      card.querySelector('img').src = thumb;
+      card.querySelector('.yt-card-title').textContent = it.snippet.title;
+      card.querySelector('.yt-card-ch').textContent = it.snippet.channelTitle;
+      card.onclick = () => playYtVideo(vid, it.snippet.title);
+      grid.append(card);
+    });
+  } catch { hint.textContent = 'Failed to fetch YouTube videos.'; }
+}
+
+function loadYtHome() {
+  ytHomeLoaded = true;
+  fetchYtVideos('videos?part=snippet&chart=mostPopular&maxResults=16');
+}
+
+function searchYt(q) {
+  const clean = q.trim();
+  if (!clean) return loadYtHome();
+  const parsed = parseWatchUrl(clean);
+  if (parsed.mode === 'youtube') return playYtEmbedDirect(parsed.embedUrl, parsed.rawUrl);
+  fetchYtVideos(`search?part=snippet&type=video&maxResults=16&q=${encodeURIComponent(clean)}`);
+}
+
+function playYtVideo(videoId, title = '') {
+  const embedUrl = `https://www.youtube.com/embed/${videoId}?enablejsapi=1&autoplay=1`;
+  const rawUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  playYtEmbedDirect(embedUrl, rawUrl, title);
+}
+
+function playYtEmbedDirect(embedUrl, rawUrl, title = '') {
+  if (ytSyncMode && activeCall) {
+    set(ref(db, `servers/${activeCall.serverId}/watch/${activeCall.channelId}`), {
+      url: rawUrl, embedUrl, mode: 'youtube', title, playing: true, time: 0, updatedAt: Date.now(), updatedBy: me.uid, updatedByName: me.name
+    });
+  } else {
+    ytSoloUrl = embedUrl;
+    $('#ytPlayerWrap').hidden = false;
+    $('#ytPlayerFrame').src = embedUrl;
+    toast('Playing solo (only for you)');
+  }
+}
+
+$('#ytOpenBtn').onclick = () => (ytPanelOpen ? closeYtPanel() : openYtPanel());
+$('#ytCloseBtn').onclick = () => closeYtPanel();
+$('#ytHomeBtn').onclick = loadYtHome;
+$('#ytSearchBtn').onclick = () => searchYt($('#ytSearchIn').value);
+$('#ytSearchIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchYt($('#ytSearchIn').value); } });
+$('#ytSyncModeBtn').onclick = () => {
+  ytSyncMode = !ytSyncMode;
+  $('#ytSyncModeBtn').textContent = ytSyncMode ? 'Watch Together' : 'Solo Watch';
+  $('#ytSyncModeBtn').classList.toggle('accent', ytSyncMode);
+  toast(ytSyncMode ? 'Watch Together mode: everyone sees what you play' : 'Solo Watch mode: only you see what you play');
+};
+
+/* ---------- WATCH TOGETHER (EXTERNAL MOVIES / MP4 / SYNC) ---------- */
 function parseWatchUrl(rawUrl) {
   const u = rawUrl.trim();
   const listMatch = u.match(/[?&]list=([A-Za-z0-9_-]+)/);
@@ -1417,14 +1506,14 @@ async function loadWatchTogetherUrl(rawUrl) {
     url: parsed.rawUrl, embedUrl: parsed.embedUrl, mode: parsed.mode,
     playing: true, time: 0, updatedAt: Date.now(), updatedBy: me.uid, updatedByName: me.name
   });
-  $('#watchModal').close(); $('#ytModal').close();
-  setStageFocus(true); setMobileTab('call');
+  $('#watchModal').close(); setStageFocus(true); setMobileTab('call');
 }
 
 function clearWatchLocal() {
   watchState = null; $('#watchVideo').pause(); $('#watchVideo').removeAttribute('src'); $('#watchVideo').hidden = true;
-  $('#watchFrame').src = 'about:blank'; $('#watchFrame').hidden = true; $('#watchBar').hidden = true; $('#fsWatchPlayBtn').hidden = true;
-  updateCallButtons();
+  $('#watchFrame').src = 'about:blank'; $('#watchFrame').hidden = true;
+  if (ytSyncMode) { $('#ytPlayerWrap').hidden = true; $('#ytPlayerFrame').src = 'about:blank'; }
+  $('#watchBar').hidden = true; $('#fsWatchPlayBtn').hidden = true; updateCallButtons();
 }
 
 function applyRemoteWatchState(state) {
@@ -1432,22 +1521,31 @@ function applyRemoteWatchState(state) {
   const prevUrl = watchState?.url; watchState = state;
   $('#watchBar').hidden = false; $('#fsWatchPlayBtn').hidden = false;
   $('#watchStatus').textContent = `${state.playing ? 'Playing' : 'Paused'} · ${state.updatedByName || 'Member'}`;
-  if (state.mode === 'media') {
-    $('#watchFrame').hidden = true; const wv = $('#watchVideo'); wv.hidden = false;
+
+  if (state.mode === 'youtube' && ytPanelOpen && ytSyncMode) {
+    $('#watchFrame').hidden = true; $('#watchVideo').hidden = true;
+    $('#ytPlayerWrap').hidden = false;
+    if (prevUrl !== state.url) $('#ytPlayerFrame').src = state.embedUrl;
+    if ($('#ytPlayerFrame').contentWindow) {
+      $('#ytPlayerFrame').contentWindow.postMessage(JSON.stringify({ event: 'command', func: state.playing ? 'playVideo' : 'pauseVideo', args: [] }), '*');
+    }
+  } else if (state.mode === 'media') {
+    closeYtPanel(false); $('#watchFrame').hidden = true;
+    const wv = $('#watchVideo'); wv.hidden = false;
     if (wv.src !== state.embedUrl) wv.src = state.embedUrl;
     const targetTime = (state.time || 0) + Math.max(0, state.playing ? (Date.now() - state.updatedAt) / 1000 : 0);
     if (Math.abs(wv.currentTime - targetTime) > 1.5) wv.currentTime = targetTime;
     if (state.playing && wv.paused) wv.play().catch(() => {});
     if (!state.playing && !wv.paused) wv.pause();
   } else {
+    if (state.mode !== 'youtube') closeYtPanel(false);
     $('#watchVideo').hidden = true; const wf = $('#watchFrame'); wf.hidden = false;
     if (prevUrl !== state.url) wf.src = state.embedUrl;
     if (state.mode === 'youtube' && wf.contentWindow) {
       wf.contentWindow.postMessage(JSON.stringify({ event: 'command', func: state.playing ? 'playVideo' : 'pauseVideo', args: [] }), '*');
     }
   }
-  updateCallButtons();
-  renderCallUI();
+  updateCallButtons(); renderCallUI();
 }
 
 async function toggleWatchPlayPause() {
@@ -1459,14 +1557,6 @@ async function toggleWatchPlayPause() {
   });
 }
 
-$('#ytOpenBtn').onclick = () => { if (!activeCall) return toast('Join a voice channel first'); $('#ytModal').showModal(); };
-$('#closeYtModal').onclick = () => $('#ytModal').close();
-$('#startYtBtn').onclick = () => {
-  const u = $('#ytUrlIn').value.trim();
-  if (!/^https?:\/\//i.test(u)) return toast('Enter a valid YouTube URL');
-  loadWatchTogetherUrl(u);
-};
-
 $('#watchOpenBtn').onclick = () => { if (!activeCall) return toast('Join a voice channel first'); $('#watchModal').showModal(); };
 $('#closeWatchModal').onclick = () => $('#watchModal').close();
 $('#startWatchBtn').onclick = () => {
@@ -1474,16 +1564,14 @@ $('#startWatchBtn').onclick = () => {
   if (!/^https?:\/\//i.test(u)) return toast('Enter a valid https:// URL');
   loadWatchTogetherUrl(u);
 };
-$('#watchPlayBtn').onclick = toggleWatchPlayPause;
-$('#fsWatchPlayBtn').onclick = toggleWatchPlayPause;
+$('#watchPlayBtn').onclick = toggleWatchPlayPause; $('#fsWatchPlayBtn').onclick = toggleWatchPlayPause;
 $('#watchSyncBtn').onclick = () => applyRemoteWatchState(watchState);
 $('#watchPopoutBtn').onclick = () => { if (watchState?.url) window.open(watchState.url, '_blank', 'noopener'); };
 $('#watchStopBtn').onclick = () => { if (activeCall) remove(ref(db, `servers/${activeCall.serverId}/watch/${activeCall.channelId}`)); };
 
-/* ---------- JOCKIEBOT (SPOTIFY API + YOUTUBE + FILES + AUDIO URL) ---------- */
+/* ---------- JOCKIEBOT (YOUTUBE API SEARCH + SPOTIFY + FILES + MP3) ---------- */
 async function spotifyApi(path) {
-  const tok = await getSpotifyToken();
-  if (!tok) return null;
+  const tok = await getSpotifyToken(); if (!tok) return null;
   const res = await fetch(`https://api.spotify.com/v1${path}`, { headers: { Authorization: `Bearer ${tok}` } });
   return res.ok ? res.json() : null;
 }
@@ -1501,8 +1589,7 @@ async function resolveBotTracks(input) {
 
   const spMatch = u.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?(track|playlist|album)\/([A-Za-z0-9]+)/);
   if (spMatch) {
-    const [, type, id] = spMatch;
-    const fallbackEmbed = `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`;
+    const [, type, id] = spMatch, fallbackEmbed = `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`;
     const tok = await getSpotifyToken();
     if (tok) {
       if (type === 'track') {
@@ -1510,34 +1597,32 @@ async function resolveBotTracks(input) {
         if (t) return [{ kind: 'spotify-track', title: `${t.name} — ${t.artists.map((a) => a.name).join(', ')}`, spotifyUri: t.uri, embedUrl: `https://open.spotify.com/embed/track/${t.id}?utm_source=generator&theme=0` }];
       } else if (type === 'playlist') {
         const p = await spotifyApi(`/playlists/${id}/tracks?limit=50`);
-        if (p?.items) {
-          return p.items.map((x) => x.track).filter((t) => t && t.id).map((t) => ({
-            kind: 'spotify-track', title: `${t.name} — ${t.artists.map((a) => a.name).join(', ')}`,
-            spotifyUri: t.uri, embedUrl: `https://open.spotify.com/embed/track/${t.id}?utm_source=generator&theme=0`
-          }));
-        }
+        if (p?.items) return p.items.map((x) => x.track).filter((t) => t?.id).map((t) => ({ kind: 'spotify-track', title: `${t.name} — ${t.artists.map((a) => a.name).join(', ')}`, spotifyUri: t.uri, embedUrl: `https://open.spotify.com/embed/track/${t.id}?utm_source=generator&theme=0` }));
       } else if (type === 'album') {
         const al = await spotifyApi(`/albums/${id}/tracks?limit=50`);
-        if (al?.items) {
-          return al.items.filter((t) => t && t.id).map((t) => ({
-            kind: 'spotify-track', title: `${t.name} — ${t.artists.map((a) => a.name).join(', ')}`,
-            spotifyUri: t.uri, embedUrl: `https://open.spotify.com/embed/track/${t.id}?utm_source=generator&theme=0`
-          }));
-        }
+        if (al?.items) return al.items.filter((t) => t?.id).map((t) => ({ kind: 'spotify-track', title: `${t.name} — ${t.artists.map((a) => a.name).join(', ')}`, spotifyUri: t.uri, embedUrl: `https://open.spotify.com/embed/track/${t.id}?utm_source=generator&theme=0` }));
       }
     }
     return [{ kind: 'spotify-embed', title: `Spotify ${type}`, url: u, embedUrl: fallbackEmbed }];
   }
 
-  if (/^https?:\/\//i.test(u)) {
-    return [{ kind: 'audio', title: u.split('/').pop().split('?')[0] || 'Audio Stream', url: u, embedUrl: '' }];
+  if (/^https?:\/\//i.test(u)) return [{ kind: 'audio', title: u.split('/').pop().split('?')[0] || 'Audio Stream', url: u, embedUrl: '' }];
+
+  // Search YouTube first if API key is present (plays full songs for everyone without Spotify login!)
+  const ytKey = getYtApiKey();
+  if (ytKey) {
+    try {
+      const res = await fetch(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q=${encodeURIComponent(u)}&key=${encodeURIComponent(ytKey)}`);
+      const d = await res.json(), item = d.items?.[0];
+      if (item?.id?.videoId) {
+        return [{ kind: 'youtube', title: item.snippet.title, url: `https://www.youtube.com/watch?v=${item.id.videoId}`, embedUrl: `https://www.youtube.com/embed/${item.id.videoId}?enablejsapi=1&autoplay=1` }];
+      }
+    } catch {}
   }
 
   const search = await spotifyApi(`/search?type=track&limit=1&q=${encodeURIComponent(u)}`);
   const t = search?.tracks?.items?.[0];
-  if (t) {
-    return [{ kind: 'spotify-track', title: `${t.name} — ${t.artists.map((a) => a.name).join(', ')}`, spotifyUri: t.uri, embedUrl: `https://open.spotify.com/embed/track/${t.id}?utm_source=generator&theme=0` }];
-  }
+  if (t) return [{ kind: 'spotify-track', title: `${t.name} — ${t.artists.map((a) => a.name).join(', ')}`, spotifyUri: t.uri, embedUrl: `https://open.spotify.com/embed/track/${t.id}?utm_source=generator&theme=0` }];
   return [];
 }
 
@@ -1553,33 +1638,21 @@ function syncBotState(playingFlag = null) {
   if (!activeCall) return;
   const cur = jockie.queue[jockie.idx];
   set(ref(db, `servers/${activeCall.serverId}/bot/${activeCall.channelId}`), {
-    active: jockie.active,
-    kind: cur ? cur.kind : null,
-    trackTitle: cur ? cur.title : '',
-    spotifyUri: cur ? (cur.spotifyUri || '') : '',
-    embedUrl: cur ? (cur.embedUrl || '') : '',
-    playing: playingFlag !== null ? playingFlag : !jockie.el.paused,
-    updatedAt: Date.now()
+    active: jockie.active, kind: cur ? cur.kind : null, trackTitle: cur ? cur.title : '',
+    spotifyUri: cur ? (cur.spotifyUri || '') : '', embedUrl: cur ? (cur.embedUrl || '') : '',
+    playing: playingFlag !== null ? playingFlag : !jockie.el.paused, updatedAt: Date.now()
   });
 }
 
 async function controlSpotifySdk(play, uri = null) {
   if (!spDeviceId || !spPremium) return false;
-  const tok = await getSpotifyToken();
-  if (!tok) return false;
+  const tok = await getSpotifyToken(); if (!tok) return false;
   if (play && uri) {
-    await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${spDeviceId}`, {
-      method: 'PUT', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uris: [uri] })
-    });
+    await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${spDeviceId}`, { method: 'PUT', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ uris: [uri] }) });
   } else if (play) {
-    await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${spDeviceId}`, {
-      method: 'PUT', headers: { Authorization: `Bearer ${tok}` }
-    });
+    await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${spDeviceId}`, { method: 'PUT', headers: { Authorization: `Bearer ${tok}` } });
   } else {
-    await fetch(`https://api.spotify.com/v1/me/player/pause?device_id=${spDeviceId}`, {
-      method: 'PUT', headers: { Authorization: `Bearer ${tok}` }
-    });
+    await fetch(`https://api.spotify.com/v1/me/player/pause?device_id=${spDeviceId}`, { method: 'PUT', headers: { Authorization: `Bearer ${tok}` } });
   }
   return true;
 }
@@ -1588,16 +1661,14 @@ function renderBotPresence(b) {
   if (b && b.active) {
     const el = tileFor('__bot__', false, true);
     el.querySelector('.nm').textContent = `JockieBot${b.trackTitle ? ' · ' + b.trackTitle : ''}`;
-    el.querySelector('.av').textContent = '♪';
-
+    el.querySelector('.av-circle').textContent = '♪';
     if (b.kind === 'spotify-track' && spDeviceId && spPremium) {
       $('#botEmbedWrap').hidden = true; $('#botEmbedFrame').src = 'about:blank'; lastBotEmbedUrl = '';
       if (b.spotifyUri && (b.spotifyUri !== lastSyncedSpUri || b.playing !== lastSyncedSpPlay)) {
-        const uriChanged = b.spotifyUri !== lastSyncedSpUri;
-        lastSyncedSpUri = b.spotifyUri; lastSyncedSpPlay = b.playing;
+        const uriChanged = b.spotifyUri !== lastSyncedSpUri; lastSyncedSpUri = b.spotifyUri; lastSyncedSpPlay = b.playing;
         controlSpotifySdk(b.playing, uriChanged ? b.spotifyUri : null);
       }
-      $('#botNowPlaying').textContent = `${b.playing ? 'Playing (Spotify)' : 'Paused (Spotify)'}: ${b.trackTitle}`;
+      $('#botNowPlaying').textContent = `${b.playing ? 'Playing' : 'Paused'}: ${b.trackTitle}`;
     } else if (b.kind === 'youtube' || b.kind === 'spotify-embed' || b.kind === 'spotify-track') {
       $('#botEmbedWrap').hidden = false;
       if (b.embedUrl && lastBotEmbedUrl !== b.embedUrl) { lastBotEmbedUrl = b.embedUrl; $('#botEmbedFrame').src = b.embedUrl; }
@@ -1605,9 +1676,7 @@ function renderBotPresence(b) {
         $('#botEmbedFrame').contentWindow.postMessage(JSON.stringify({ event: 'command', func: b.playing ? 'playVideo' : 'pauseVideo', args: [] }), '*');
       }
       $('#botNowPlaying').textContent = `${b.playing ? 'Playing' : 'Paused'}: ${b.trackTitle}`;
-    } else {
-      lastBotEmbedUrl = ''; $('#botEmbedWrap').hidden = true; $('#botEmbedFrame').src = 'about:blank';
-    }
+    } else { lastBotEmbedUrl = ''; $('#botEmbedWrap').hidden = true; $('#botEmbedFrame').src = 'about:blank'; }
   } else {
     lastBotEmbedUrl = ''; lastSyncedSpUri = ''; lastSyncedSpPlay = null;
     if (spPlayer && spDeviceId) controlSpotifySdk(false).catch(() => {});
@@ -1624,8 +1693,7 @@ function renderBotQueue() {
     row.innerHTML = `<span style="font-size:13px">${i === jockie.idx ? '▶ ' : ''}${i + 1}. </span>`;
     row.querySelector('span').append(document.createTextNode(t.title));
     const playB = document.createElement('button'); playB.className = 'btn sm'; playB.textContent = 'Play';
-    playB.onclick = () => playBotTrack(i);
-    row.append(playB); list.append(row);
+    playB.onclick = () => playBotTrack(i); row.append(playB); list.append(row);
   });
   const cur = jockie.queue[jockie.idx];
   if (cur && cur.kind === 'audio') $('#botNowPlaying').textContent = `${jockie.el.paused ? 'Paused' : 'Playing'}: ${cur.title}`;
@@ -1633,62 +1701,45 @@ function renderBotQueue() {
   updateCallButtons();
 }
 
-function queueBotTrack(track) {
-  jockie.queue.push(track); renderBotQueue();
-  if (jockie.idx === -1) playBotTrack(0);
-}
+function queueBotTrack(track) { jockie.queue.push(track); renderBotQueue(); if (jockie.idx === -1) playBotTrack(0); }
 
 async function playBotTrack(i) {
   if (!activeCall) return toast('Join a voice channel first');
   const track = jockie.queue[i]; if (!track) return;
-  await ensureAudioGraph();
-  jockie.active = true; jockie.idx = i;
-
+  await ensureAudioGraph(); jockie.active = true; jockie.idx = i;
   if (track.kind === 'audio') {
     ensureBotAudioGraph();
     if (spPlayer && spDeviceId) controlSpotifySdk(false).catch(() => {});
-    $('#botEmbedWrap').hidden = true;
-    jockie.el.src = track.url;
-    try { await jockie.el.play(); } catch { toast('Direct audio URL blocked by CORS or unsupported'); }
+    $('#botEmbedWrap').hidden = true; jockie.el.src = track.url;
+    try { await jockie.el.play(); } catch { toast('Audio blocked by CORS'); }
     syncBotState(true);
   } else if (track.kind === 'spotify-track' && spDeviceId && spPremium) {
     jockie.el.pause(); jockie.el.removeAttribute('src');
     lastSyncedSpUri = track.spotifyUri; lastSyncedSpPlay = true;
-    await controlSpotifySdk(true, track.spotifyUri);
-    syncBotState(true);
+    await controlSpotifySdk(true, track.spotifyUri); syncBotState(true);
   } else {
     jockie.el.pause(); jockie.el.removeAttribute('src');
-    $('#botEmbedWrap').hidden = false;
-    lastBotEmbedUrl = track.embedUrl; $('#botEmbedFrame').src = track.embedUrl;
-    jockie.ytPlaying = true;
-    syncBotState(true);
+    $('#botEmbedWrap').hidden = false; lastBotEmbedUrl = track.embedUrl; $('#botEmbedFrame').src = track.embedUrl;
+    jockie.ytPlaying = true; syncBotState(true);
   }
   renderBotQueue();
 }
 
 function pauseBotPlayback() {
-  const cur = jockie.queue[jockie.idx];
-  if (!cur) return;
+  const cur = jockie.queue[jockie.idx]; if (!cur) return;
   if (cur.kind === 'audio') { jockie.el.pause(); syncBotState(false); }
   else if (cur.kind === 'spotify-track' && spDeviceId && spPremium) { lastSyncedSpPlay = false; controlSpotifySdk(false); syncBotState(false); }
   else if (cur.kind === 'youtube') { jockie.ytPlaying = false; syncBotState(false); }
 }
 
 function toggleBotPlay() {
-  if (!jockie.queue.length) return toast('Load audio files, a URL, or search Spotify first');
+  if (!jockie.queue.length) return toast('Search a song or load files first');
   if (jockie.idx < 0) return playBotTrack(0);
   const cur = jockie.queue[jockie.idx];
-  if (cur.kind === 'audio') {
-    jockie.el.paused ? jockie.el.play() : jockie.el.pause();
-    syncBotState(!jockie.el.paused);
-  } else if (cur.kind === 'spotify-track' && spDeviceId && spPremium) {
-    const next = !lastSyncedSpPlay; lastSyncedSpPlay = next;
-    controlSpotifySdk(next); syncBotState(next);
-  } else if (cur.kind === 'youtube') {
-    jockie.ytPlaying = !jockie.ytPlaying; syncBotState(jockie.ytPlaying);
-  } else {
-    toast('Use Play inside the Spotify player, or click Share Spotify/Music Tab.');
-  }
+  if (cur.kind === 'audio') { jockie.el.paused ? jockie.el.play() : jockie.el.pause(); syncBotState(!jockie.el.paused); }
+  else if (cur.kind === 'spotify-track' && spDeviceId && spPremium) { const next = !lastSyncedSpPlay; lastSyncedSpPlay = next; controlSpotifySdk(next); syncBotState(next); }
+  else if (cur.kind === 'youtube') { jockie.ytPlaying = !jockie.ytPlaying; syncBotState(jockie.ytPlaying); }
+  else toast('Use Play inside the Spotify player, or Share Music Tab.');
   renderBotQueue();
 }
 
@@ -1703,39 +1754,26 @@ function stopBotPlayback() {
 }
 
 jockie.el.onended = skipBotTrack;
-$('#botJoinVoiceBtn').onclick = async () => {
-  if (!activeCall) return toast('Join a voice channel first');
-  await ensureAudioGraph(); jockie.active = true; syncBotState(false); toast('JockieBot added to voice');
-};
+$('#botJoinVoiceBtn').onclick = async () => { if (!activeCall) return toast('Join a voice channel first'); await ensureAudioGraph(); jockie.active = true; syncBotState(false); toast('JockieBot added to voice'); };
 $('#botAddFilesBtn').onclick = () => $('#botFilesInput').click();
-$('#botFilesInput').onchange = (e) => {
-  [...e.target.files].forEach((f) => queueBotTrack({ kind: 'audio', title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f), embedUrl: '' }));
-  e.target.value = '';
-};
+$('#botFilesInput').onchange = (e) => { [...e.target.files].forEach((f) => queueBotTrack({ kind: 'audio', title: f.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(f), embedUrl: '' })); e.target.value = ''; };
+
 async function submitBotSearchOrUrl() {
-  const raw = $('#botUrlInput').value.trim();
-  if (!raw) return;
+  const raw = $('#botUrlInput').value.trim(); if (!raw) return;
   const tracks = await resolveBotTracks(raw);
-  if (!tracks.length) return toast('Connect Spotify first or enter a valid URL');
-  tracks.forEach(queueBotTrack);
-  $('#botUrlInput').value = '';
+  if (!tracks.length) return toast('Add YouTube API key in Settings, connect Spotify, or paste a URL');
+  tracks.forEach(queueBotTrack); $('#botUrlInput').value = '';
   toast(tracks.length > 1 ? `Queued ${tracks.length} tracks` : `Queued: ${tracks[0].title}`);
 }
 $('#botAddUrlBtn').onclick = submitBotSearchOrUrl;
 $('#botUrlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitBotSearchOrUrl(); } });
 $('#botShareTabBtn').onclick = () => startScreen();
-$('#botPlayBtn').onclick = toggleBotPlay;
-$('#botSkipBtn').onclick = skipBotTrack;
-$('#botStopBtn').onclick = stopBotPlayback;
-$('#botVol').oninput = (e) => {
-  if (jockie.gain) jockie.gain.value = +e.target.value;
-  if (spPlayer) spPlayer.setVolume(+e.target.value).catch(() => {});
-};
+$('#botPlayBtn').onclick = toggleBotPlay; $('#botSkipBtn').onclick = skipBotTrack; $('#botStopBtn').onclick = stopBotPlayback;
+$('#botVol').oninput = (e) => { if (jockie.gain) jockie.gain.value = +e.target.value; if (spPlayer) spPlayer.setVolume(+e.target.value).catch(() => {}); };
 $('#musicBtn').onclick = () => { $('#navBotsBtn').click(); setMobileTab('main'); };
 
 /* ---------- CALL CONTROLS & MOBILE TABS ---------- */
-$('#micBtn').onclick = toggleMic;
-$('#camBtn').onclick = toggleCam;
+$('#micBtn').onclick = toggleMic; $('#camBtn').onclick = toggleCam;
 $('#shareBtn').onclick = () => (screenStream ? stopScreen() : startScreen());
 $('#switchBtn').onclick = switchSource;
 ['#fps', '#res', '#bitrate', '#codec', '#degrade'].forEach((id) => { $(id).onchange = applyScreenParams; });
